@@ -100,7 +100,6 @@
 		A2000000000000000000004E /* appledb.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = libgrabkernel2/include/appledb.h; sourceTree = "<group>"; };
 		A20000000000000000000050 /* partial.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = partial/src/partial.m; sourceTree = "<group>"; };
 		A20000000000000000000051 /* partial.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = partial/include/partial.h; sourceTree = "<group>"; };
-		A20000000000000000000052 /* partial_private.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = partial/include/partial_private.h; sourceTree = "<group>"; };
 		A20000000000000000000053 /* krw_api_internal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = krw_api_internal.h; sourceTree = "<group>"; };
 		A20000000000000000000054 /* krw_socket.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = krw_socket.m; sourceTree = "<group>"; };
 		A20000000000000000000055 /* krw_bulk.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = krw_bulk.m; sourceTree = "<group>"; };
@@ -211,7 +210,6 @@
 				A2000000000000000000004A /* appledb.m */,
 				A2000000000000000000004B /* grabkernel.m */,
 				A20000000000000000000051 /* partial.h */,
-				A20000000000000000000052 /* partial_private.h */,
 				A20000000000000000000050 /* partial.m */,
 			);
 			path = third_party;
