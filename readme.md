@@ -114,7 +114,7 @@ least 12 distinct return addresses and twice the runner-up's support.
 
 On a cold run, `libgrabkernel2` downloads and caches the exact kernelcache. A
 bundled `kernelcache.<machine>-<build>` or `kernelcache` also works. Terminus
-checks the kernel UUID or `kern.version`, then applies the matching offsets
+checks `kern.version`, then applies the matching offsets
 row to the recovered slide.
 
 The LZFSE disclosure is fixed in iOS 27.3. Terminus's supported 27.0 through

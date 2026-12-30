@@ -26,7 +26,7 @@ typedef struct {
 
 // Recover the current boot's slide using the freed-page disclosure. The
 // kernelcache must be the exact release image for the running machine/build;
-// it is checked against kern.uuid or kern.version before any grooming starts.
+// its embedded version string is checked against kern.version before grooming.
 KSLideStatus kslide_resolve(const char* kernelcachePath, const char* writableDirectory, unsigned timeoutSeconds, KSLideResult* result);
 
 const char* kslide_last_reason(void);

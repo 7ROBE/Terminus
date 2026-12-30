@@ -68,8 +68,7 @@ static unsigned sysctl_u32(const char* n) {
 static const unsigned char* kc;
 static size_t kc_len, kc_map_len;
 static unsigned char* kc_map;
-static uint64_t te_vmaddr, te_size, te_fileoff, kern_base;
-static char kc_uuid[40];
+static uint64_t te_vmaddr, te_size, te_fileoff;
 
 /* Set when no kernelcache for the running build could be loaded. The app then
  * reads freed pages without the slide instead of stopping. */
@@ -79,12 +78,9 @@ static void kc_release(void) {
     if (kc_map) munmap(kc_map, kc_map_len);
     kc = kc_map = NULL;
     kc_len = kc_map_len = 0;
-    te_vmaddr = te_size = te_fileoff = kern_base = 0;
-    kc_uuid[0] = 0;
+    te_vmaddr = te_size = te_fileoff = 0;
 }
 
-/* The UUID taken is com.apple.kernel's own LC_UUID, which is what kern.uuid
- * reports; the collection's top-level LC_UUID never matches it. */
 static int kc_try(const char* path) {
     struct stat st;
     int fd = open(path, O_RDONLY);
@@ -157,85 +153,31 @@ static int kc_try(const char* path) {
                 te_fileoff = sg->fileoff;
             }
         }
-        /* LC_FILESET_ENTRY. The whole cache loads with one slide, so
-         * com.apple.kernel's header address plus the slide is the load
-         * address a debugger attached from outside prints. */
-        if (lc->cmd == 0x80000035u && lc->cmdsize >= 32) {
-            uint32_t eidoff;
-            memcpy(&eidoff, p + 24, 4);
-            if (eidoff < lc->cmdsize && memchr(p + eidoff, '\0', lc->cmdsize - eidoff) && !strcmp((const char*)p + eidoff, "com.apple.kernel")) {
-                uint64_t fo;
-                memcpy(&kern_base, p + 8, 8);
-                memcpy(&fo, p + 16, 8);
-                if (fo <= kc_len - sizeof(struct mach_header_64)) {
-                    const struct mach_header_64* em = (const void*)(kc + fo);
-                    if (em->magic != MH_MAGIC_64 || em->sizeofcmds > kc_len - (size_t)fo - sizeof *em) {
-                        kc_release();
-                        return -1;
-                    }
-                    const unsigned char* q = (const unsigned char*)em + sizeof *em;
-                    const unsigned char* embedded_end = q + em->sizeofcmds;
-                    for (uint32_t j = 0; j < em->ncmds; j++) {
-                        if ((size_t)(embedded_end - q) < sizeof(struct load_command)) {
-                            kc_release();
-                            return -1;
-                        }
-                        const struct load_command* el = (const void*)q;
-                        if (el->cmdsize < sizeof *el || el->cmdsize > (size_t)(embedded_end - q)) {
-                            kc_release();
-                            return -1;
-                        }
-                        if (el->cmd == LC_UUID && el->cmdsize >= 24) {
-                            const unsigned char* u = q + 8;
-                            snprintf(kc_uuid, sizeof kc_uuid,
-                                     "%02X%02X%02X%02X-%02X%02X-%02X%02X-"
-                                     "%02X%02X-%02X%02X%02X%02X%02X%02X",
-                                     u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
-                            break;
-                        }
-                        q += el->cmdsize;
-                    }
-                }
-            }
-        }
         p += lc->cmdsize;
     }
-    if (!te_vmaddr || !kern_base) {
+    if (!te_vmaddr) {
         kc_release();
         return -1;
     }
     return 0;
 }
 
-/* kern.uuid is unreadable from an iOS app, which used to skip the build check
- * and run against the wrong kernelcache. Then the kernel's own version string
- * (kern.version) must appear in the cache. Returns 1 if the cache is the
- * running kernel's. */
-static int kc_is_running(const char* want_uuid) {
-    if (want_uuid[0]) return !strcasecmp(kc_uuid, want_uuid);
+/* The exact running version string must occur in the supplied kernelcache. */
+static int kc_is_running(void) {
     char ver[256];
     size_t vl = sizeof ver;
     if (sysctlbyname("kern.version", ver, &vl, NULL, 0) || vl < 16) return 0;
     return memmem(kc, kc_len, ver, strnlen(ver, sizeof ver)) != NULL;
 }
 
-/* An app cannot read the device's own kernelcache, so it supplies the public
- * file for the exact build. A candidate set from another build cannot agree
- * on a slide, so the UUID or kernel version must match before grooming. */
+/* The running version check rejects a mislabeled cached or downloaded file. */
 static int kc_load(const char* path) {
-    char want[64] = "";
-    size_t wl = sizeof want;
-
-    if (sysctlbyname("kern.uuid", want, &wl, NULL, 0)) want[0] = 0;
     if (kc_try(path)) {
         fprintf(stderr, "cannot parse the kernelcache at %s\n", path);
         return -1;
     }
-    if (!kc_is_running(want)) {
-        fprintf(stderr,
-                "%s carries com.apple.kernel %s, which is not the "
-                "running kernel (kern.uuid %s): wrong build\n",
-                path, kc_uuid, want[0] ? want : "unreadable, kern.version not found in it");
+    if (!kc_is_running()) {
+        fprintf(stderr, "%s does not contain the running kernel version\n", path);
         kc_release();
         return -1;
     }
@@ -665,13 +607,13 @@ static int kslide_run(const char* kernelcachePath, const char* writableDirectory
     sysctlbyname("hw.machine", machine, &l, NULL, 0);
     setvbuf(stdout, NULL, _IOLBF, 0);
     kslide_kc_unusable = 0;
-    if (kc_load(kernelcachePath)) {
+    char layout_reason[256] = {0};
+    if (krw_offsets_find(machine, build, &g_result.kernelLayout, layout_reason, sizeof layout_reason) != 0) {
+        fprintf(stderr, "cannot select kernel offsets: %s\n", layout_reason);
         kslide_kc_unusable = 1;
         return 2;
     }
-    char layout_reason[256] = {0};
-    if (krw_offsets_find(machine, build, &g_result.kernelLayout, layout_reason, sizeof layout_reason) != 0 || g_result.kernelLayout.staticKernelBase != kern_base) {
-        fprintf(stderr, "cannot select kernel offsets: %s\n", layout_reason[0] ? layout_reason : "kernel base mismatch");
+    if (kc_load(kernelcachePath)) {
         kslide_kc_unusable = 1;
         return 2;
     }
@@ -679,7 +621,7 @@ static int kslide_run(const char* kernelcachePath, const char* writableDirectory
         kslide_kc_unusable = 1;
         return 2;
     }
-    KVA_BAND = kern_base & KVA_MASK;
+    KVA_BAND = g_result.kernelLayout.staticKernelBase & KVA_MASK;
     /* main can run more than once in a process (the app's Run button) */
     free(votes);
     free(seen);
@@ -769,8 +711,8 @@ static int kslide_run(const char* kernelcachePath, const char* writableDirectory
     }
     uint64_t slide = (uint64_t)best * SLIDE_ALIGN;
     g_result.slide = slide;
-    g_result.staticKernelBase = kern_base;
-    g_result.runtimeKernelBase = kern_base + slide;
+    g_result.staticKernelBase = g_result.kernelLayout.staticKernelBase;
+    g_result.runtimeKernelBase = g_result.staticKernelBase + slide;
     return 0;
 }
 
