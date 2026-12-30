@@ -391,7 +391,7 @@ static BOOL KRWBulkRead(KRWContext* context, uint64_t address, void* output, siz
         // leaves the session half configured, and the ordered restore path
         // below cannot run without an acknowledged session.  Restore the
         // primary data pointer directly and drop the session so every later
-        // read falls back to the sealed path instead of failing forever.
+        // read stops using the half-configured cache.
         NSError* directError = nil;
         BOOL directRestore = NO;
         if (BulkUsesComposedExactWrite(&_target) && _target.zeroMapCount == 1) {
