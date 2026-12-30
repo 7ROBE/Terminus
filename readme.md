@@ -59,17 +59,17 @@ above 3 before they reach the vulnerable code.
 ANE redirects a `host_statistics64` cache for temporary reads and composes
 kernel writes. It restores the cache before it returns. The public API in
 [krw.h](sources/krw/krw.h) exposes initialization, deinitialization, one buffer
-read and one buffer write. Buffer operations accept unaligned ranges across
-kernel pages. The caller supplies a mapped kernel address.
+read, and one aligned 64-bit write. Reads accept unaligned ranges across kernel
+pages. The caller supplies a mapped kernel address.
 
 Supported 39-bit and 42-bit targets use ANE during `krw_init` to inspect the
 process, page tables and socket, then create a persistent socket carrier.
 Terminus closes the temporary read session and waits for ANE to stop. Each
 later socket operation copies at most eight bytes within one 16 KiB kernel
-page. Writes use readback and attempt restoration on failure. The 42-bit path
-preserves each live pointer's four-bit memory tag and refuses RemoteCall if the
-socket did not become active. `krw_deinit` restores the socket queue and
-releases the sockets, mapping and locked page.
+page. Word writes use readback and attempt restoration on failure. The 42-bit
+path preserves each live pointer's four-bit memory tag. Every target refuses
+RemoteCall if the socket did not become active. `krw_deinit` restores the
+socket queue and releases the sockets, mapping and locked page.
 
 An iPhone 11 Pro Max on `24B156` passed cold and repeated launches, socket
 read/write activation, and background cleanup with its selected offsets row.
@@ -92,8 +92,8 @@ closes the sockets, and unlocks and unmaps the page.
 
 The app's RemoteCall action calls `getpid` inside SpringBoard and checks the
 returned process ID. It then creates an indigo SpringBoard window as a visible
-proof. The window remains active after Terminus exits. The 42-bit path uses
-only the socket after initialization. Before exit, it calls XNU again with a
+proof. The window remains active after Terminus exits. Both address modes use
+only the socket after initialization. Before exit, Terminus calls XNU with a
 null exception port and verifies that every selected action entry has a zero
 port.
 
@@ -101,7 +101,7 @@ An iPhone 11 Pro Max (`iPhone12,5`) on `24B156` returned SpringBoard PID 37,
 created the indigo window, restored the original thread state, stopped KRW,
 and exited with status 0. SpringBoard kept PID 37 and no new panic followed.
 
-Reboot before retrying if `Documents/bulk_session.open` survives a run.
+Perform a full reboot before each RemoteCall run.
 
 ## KASLR slide recovery
 
@@ -112,10 +112,9 @@ recognizes frame chains, and votes their saved return addresses against the
 exact kernelcache. It publishes a slide only when the leading vote has at
 least 12 distinct return addresses and twice the runner-up's support.
 
-On a cold run, `libgrabkernel2` downloads and caches the exact kernelcache. A
-bundled `kernelcache.<machine>-<build>` or `kernelcache` also works. Terminus
-checks `kern.version`, then applies the matching offsets
-row to the recovered slide.
+On a cold run, `libgrabkernel2` downloads and caches the exact kernelcache.
+Terminus checks `kern.version`, then applies the matching offsets row to the
+recovered slide.
 
 The LZFSE disclosure is fixed in iOS 27.3. Terminus's supported 27.0 through
 27.2.1 builds remain in range; a fixed build fails closed after the trigger
