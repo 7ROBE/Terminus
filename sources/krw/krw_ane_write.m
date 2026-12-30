@@ -238,10 +238,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
 
 - (BOOL)prepareExactWriteScratchWithError:(NSError**)error {
     _exactScratchReady = NO;
-    _exactDescriptorVectorNeedsRepair = YES;
-    // The exact-write descriptor vector overlaps the read graph's aux and
-    // envelope slots. Rebuild the read graph if this path is used later.
-    _readContextReady = NO;
     uint64_t scratchEnd = 0;
     uint64_t exactEnd = 0;
     uint64_t traceCounter = 0;
@@ -403,13 +399,11 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     NSCAssert(kExactDescriptorVectorOffset >= KRWScratchAuxOffset + 0xb0 && kExactDescriptorVectorOffset + kExactBindVectorCapacity * sizeof(uint64_t) <= kExactFakeProcedureOffset &&
                   kExactBindSentinelMetadataOffset + 0x58 <= kExactLogVectorOffset && kExactLogVectorOffset + 0x50 <= kExactLogBufferOffset &&
                   kExactLogBufferOffset + kExactLogRecordSize <= kExactFakeProcedureOffset && kExactTriplesOffset + 0x18 <= kExactScratchEndOffset && (KRWReversibleScratchOffset & 7) == 0 &&
-                  KRWReadEnvelopeOffset + sizeof(uint64_t) <= KRWReversibleScratchOffset && KRWReversibleScratchOffset + KRWReversibleScratchSpan <= KRWExactBindSentinelVectorOffset &&
+                  kExactDescriptorVectorOffset + kExactBindVectorCapacity * sizeof(uint64_t) <= KRWReversibleScratchOffset &&
+                  KRWReversibleScratchOffset + KRWReversibleScratchSpan <= KRWExactBindSentinelVectorOffset &&
                   KRWExactBindSentinelVectorOffset + kExactBindVectorCapacity * sizeof(uint64_t) <= kExactBindSentinelDescriptorOffset &&
                   kExactBindSentinelDescriptorOffset + 0x78 <= kExactBindSentinelMetadataOffset && kExactBindSentinelMetadataOffset + 0x58 <= kExactFakeProcedureOffset,
               @"exact descriptor/graph packing is outside protected scratch");
-    NSCAssert(KRWReadAuxLinkOffset == kExactDescriptorVectorOffset && KRWReadEnvelopeOffset == kExactDescriptorVectorOffset + sizeof(uint64_t) &&
-                  KRWReadEnvelopeOffset + sizeof(uint64_t) == kExactDescriptorVectorOffset + kExactBindVectorCapacity * sizeof(uint64_t),
-              @"read repair slots are outside the exact descriptor vector");
     // Keep trace traffic bounded even when scratch is now outside the ring.
     // H12's linker-padding scratch does not overlap that trace and its native
     // zero graph is transient, so do not touch the unrelated counter here.
@@ -431,7 +425,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     }
     [self emit:@"KRW persistent carrier state ready"];
     _exactScratchReady = YES;
-    _exactDescriptorVectorNeedsRepair = NO;
     return YES;
 }
 
@@ -478,20 +471,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         (!h12DirectZero && ![self zero64AtAddress:traceCounter error:error])) {
         _exactScratchReady = NO;
         return NO;
-    }
-
-    if (_exactDescriptorVectorNeedsRepair) {
-        const uint64_t repairOffsets[] = {
-            KRWReadAuxLinkOffset,
-            KRWReadEnvelopeOffset,
-        };
-        for (NSUInteger i = 0; i < sizeof(repairOffsets) / sizeof(repairOffsets[0]); ++i) {
-            if (![self composedWrite64AtAddress:base + repairOffsets[i] value:descriptor error:error]) {
-                _exactScratchReady = NO;
-                return NO;
-            }
-        }
-        _exactDescriptorVectorNeedsRepair = NO;
     }
 
     struct {
@@ -566,10 +545,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         }
         return NO;
     }
-    // Every direct exact invocation borrows the read graph's aux/envelope
-    // links for its descriptor vector. Force the next read to republish the
-    // complete graph instead of retargeting a context whose links were lost.
-    _readContextReady = NO;
     return YES;
 }
 

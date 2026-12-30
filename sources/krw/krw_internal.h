@@ -28,8 +28,6 @@ typedef struct {
 static const uint64_t KRWScratchChildAOffset = 0x800ULL;
 static const uint64_t KRWScratchChildBOffset = 0xa00ULL;
 static const uint64_t KRWScratchAuxOffset = 0xc00ULL;
-static const uint64_t KRWReadAuxLinkOffset = 0x2748ULL;
-static const uint64_t KRWReadEnvelopeOffset = 0x2750ULL;
 static const uint64_t KRWReversibleScratchOffset = 0x2810ULL;
 static const uint64_t KRWReversibleScratchSpan = 0x40ULL;
 static const uint64_t KRWExactBindSentinelVectorOffset = 0x2880ULL;
@@ -80,28 +78,20 @@ typedef struct {
    @package
     krw_log_block_t _logger;
     KRWTransport* _transport;
-    NSData* _readTemplate;
     NSData* _writeTemplate;
     NSMutableData* _writeModelScratch;
     NSData* _exactWriteTemplate;
     NSData* _zeroTemplate;
-    KRWHWXNativeReadLayout _nativeReadLayout;
-    KRWHWXGenericReadLayout _genericReadLayout;
     KRWHWXZeroMapLayout _zeroMapLayout;
     KRWHWXMaximumWriteLayout _maximumWriteLayout;
     KRWHWXExactWriteLayout _exactWriteLayout;
-    BOOL _nativeReadLayoutReady;
-    BOOL _genericReadLayoutReady;
     BOOL _zeroMapLayoutReady;
     BOOL _maximumWriteLayoutReady;
     BOOL _exactWriteLayoutReady;
     KRWTarget _target;
     KRWPrimitivePair _primitives;
     BOOL _exactScratchReady;
-    BOOL _exactDescriptorVectorNeedsRepair;
     BOOL _zeroRedirectScratchReady;
-    BOOL _readContextReady;
-    uint64_t _readContextEnvelope;
     KRWBulkSessionState _bulk;
     KRWSocketCarrierState _socket;
 }
@@ -137,7 +127,6 @@ typedef struct {
 - (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error;
 - (BOOL)zero64AtAddress:(uint64_t)address error:(NSError**)error;
 - (BOOL)zero64AtAddress:(uint64_t)address loadResult:(KRWModelLoadResult* _Nullable* _Nullable)loadResult error:(NSError**)error;
-- (BOOL)aneRead64AtAddress:(uint64_t)address value:(uint64_t* _Nullable)value error:(NSError**)error;
 - (BOOL)write64ExactAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error;
 - (BOOL)composedWrite64AtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error;
 - (BOOL)composedWrite64AtAddress:(uint64_t)address

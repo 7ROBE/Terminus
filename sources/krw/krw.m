@@ -97,7 +97,7 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
     uint64_t reservedEnd = 0;
     if (_target.hwxCPUSubtype == 0 || self.scratchAddress == 0 || __builtin_add_overflow(self.scratchAddress, KRWReversibleScratchOffset, &base) ||
         __builtin_add_overflow(self.scratchAddress, _target.scratchSize, &scratchEnd) || __builtin_add_overflow(base, KRWReversibleScratchSpan, &reservedEnd) || reservedEnd > scratchEnd ||
-        KRWReadEnvelopeOffset + sizeof(uint64_t) > KRWReversibleScratchOffset || KRWReversibleScratchOffset + KRWReversibleScratchSpan > KRWExactBindSentinelVectorOffset) {
+        KRWReversibleScratchOffset + KRWReversibleScratchSpan > KRWExactBindSentinelVectorOffset) {
         return 0;
     }
     return base;
@@ -192,12 +192,7 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
     if (_target.hwxCPUSubtype == 0) {
         return [self fail:@"runtime target is not resolved" code:10 error:error];
     }
-    BOOL nativeRead = _target.readCarrierKind == KRWReadCarrierNative;
-    if (_readTemplate && _writeTemplate && _exactWriteTemplate && _zeroTemplate && _zeroMapLayoutReady && _maximumWriteLayoutReady && _exactWriteLayoutReady &&
-        ((nativeRead && _nativeReadLayoutReady) || (!nativeRead && _genericReadLayoutReady)))
-        return YES;
-    _readTemplate = [self templateNamed:@(_target.readTemplate) length:_target.readTemplateSize sha:@(_target.readTemplateSHA256) error:error];
-    if (!_readTemplate) return NO;
+    if (_writeTemplate && _exactWriteTemplate && _zeroTemplate && _zeroMapLayoutReady && _maximumWriteLayoutReady && _exactWriteLayoutReady) return YES;
     _writeTemplate = [self templateNamed:@(_target.writeTemplate) length:_target.writeTemplateSize sha:@(_target.writeTemplateSHA256) error:error];
     if (!_writeTemplate) return NO;
     // Reuse one 80 KiB write-model buffer. Repeated allocation can enter
@@ -219,12 +214,9 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
     KRWHWXSelectWriteLayouts(&_maximumWriteLayout, &_exactWriteLayout);
     _maximumWriteLayoutReady = YES;
     _exactWriteLayoutReady = YES;
-    if (!KRWHWXSelectReadLayout(_target.readTemplate, nativeRead, &_nativeReadLayout, &_genericReadLayout, &layoutError) ||
-        !KRWHWXSelectZeroLayout(_target.zeroTemplate, _target.zeroMapCount, &_zeroMapLayout, &layoutError)) {
+    if (!KRWHWXSelectZeroLayout(_target.zeroTemplate, _target.zeroMapCount, &_zeroMapLayout, &layoutError)) {
         return [self fail:[NSString stringWithFormat:@"HWX layout rejected: %@", layoutError ?: @"unknown layout failure"] code:10 error:error];
     }
-    _nativeReadLayoutReady = nativeRead;
-    _genericReadLayoutReady = !nativeRead;
     _zeroMapLayoutReady = YES;
     [self emit:@"KRW model templates verified"];
     return YES;
@@ -318,7 +310,6 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
         // These plans use a validated zero carrier followed by the
         // unsigned-max carrier. They do not need the direct exact-write graph.
         _exactScratchReady = YES;
-        _exactDescriptorVectorNeedsRepair = NO;
     } else {
         // The socket route needs this 82-field graph before its first read.
         // Publish those ordered writes once before carrier activation.

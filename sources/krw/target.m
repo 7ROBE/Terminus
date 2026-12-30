@@ -10,11 +10,6 @@ typedef struct {
 } KRWTemplate;
 
 typedef NS_ENUM(NSUInteger, KRWTemplateID) {
-    KRWReadGeneric,
-    KRWReadH12,
-    KRWReadH13,
-    KRWReadS6,
-    KRWReadS9,
     KRWWriteMaximum,
     KRWWriteExact,
     KRWZeroGeneric,
@@ -25,11 +20,6 @@ typedef NS_ENUM(NSUInteger, KRWTemplateID) {
 };
 
 static const KRWTemplate kTemplates[] = {
-    [KRWReadGeneric] = {"read_template", 65536, "40105d616b233d7cc629b5ab58f213d419ae00c2840d3d5771ce337b08cb1e24"},
-    [KRWReadH12] = {"read_h12_template", 65536, "d877368e572f5f2fb95f4a4597ad199b2cae84e4f7d574418e3272fc045bd20b"},
-    [KRWReadH13] = {"read_h13_template", 65536, "729e2cea6e95b2676c1d5c30de811eebe6846a95b49421a5ca2e503ca7009802"},
-    [KRWReadS6] = {"read_s6_template", 65536, "51f58675461f9581c129241d1a24dd031802d291e31c96b8470df7eb5407ba9a"},
-    [KRWReadS9] = {"read_s9_template", 65536, "87ded250e2962d0ca0831c8c9eb0a189481e6522b9f509feba7fcc4625a0ad91"},
     [KRWWriteMaximum] = {"write_max_template", 81920, "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280"},
     [KRWWriteExact] = {"write_exact6_template", 81920, "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636"},
     [KRWZeroGeneric] = {"zero_template", 65536, "2b75edc7f48c90260ede274c2934d835d4e3f9b918fd11e82a9aca9c5af44d63"},
@@ -44,14 +34,10 @@ static BOOL KRWTargetFail(NSString* _Nullable* _Nullable errorMessage, NSString*
     return NO;
 }
 
-static void KRWUseTemplates(KRWTarget* target, KRWTemplateID readID, KRWTemplateID zeroID) {
-    const KRWTemplate* read = &kTemplates[readID];
+static void KRWUseTemplates(KRWTarget* target, KRWTemplateID zeroID) {
     const KRWTemplate* zero = &kTemplates[zeroID];
     const KRWTemplate* maximum = &kTemplates[KRWWriteMaximum];
     const KRWTemplate* exact = &kTemplates[KRWWriteExact];
-    target->readTemplate = read->name;
-    target->readTemplateSize = read->size;
-    target->readTemplateSHA256 = read->sha256;
     target->writeTemplate = maximum->name;
     target->writeTemplateSize = maximum->size;
     target->writeTemplateSHA256 = maximum->sha256;
@@ -124,17 +110,14 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
         return KRWTargetFail(errorMessage, [NSString stringWithFormat:@"ANE subtype %u does not match interface generation %u", hwxCPUSubtype, layout->aneGeneration]);
     }
 
-    const BOOL legacyGeometry = layout->readPostObjectLinkOffset == 0 && layout->readSinkLowPlane == 235 && layout->writeLowPlane == 91;
-    const BOOL redirectGeometry = layout->readPostObjectLinkOffset != 0 && layout->readSinkLowPlane == 237 && layout->writeLowPlane == 93;
+    const BOOL legacyGeometry = !layout->redirectGeometry && layout->writeLowPlane == 91;
+    const BOOL redirectGeometry = layout->redirectGeometry == 1 && layout->writeLowPlane == 93;
     if (!legacyGeometry && !redirectGeometry) {
         return KRWTargetFail(errorMessage, @"the derived ANE carrier geometry has no supported model plan");
     }
 
     KRWTarget configured = {0};
     configured.hwxCPUSubtype = hwxCPUSubtype;
-    configured.readPostObjectLinkOffset = layout->readPostObjectLinkOffset;
-    configured.readSinkLowPlane = layout->readSinkLowPlane;
-    configured.readSinkHighPlane = layout->readSinkHighPlane;
     configured.writeLowPlane = layout->writeLowPlane;
     configured.writeHighPlane = layout->writeHighPlane;
     const uint64_t addressPrefix = layout->staticKernelBase >> 40;
@@ -144,16 +127,13 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     // The live ANE service supplies the subtype. The exact kernelcache
     // supplies the plane geometry. Together they select one sealed carrier
     // set; an absent switch result stops before any model reaches ANE.
-    KRWTemplateID read = KRWReadGeneric;
     KRWTemplateID zero = KRWZeroGeneric;
     switch (hwxCPUSubtype) {
         case 3:
             if (!legacyGeometry) break;
-            configured.readCarrierKind = KRWReadCarrierNative;
             configured.transientZeroWrite = YES;
             configured.zeroMapCount = 1;
             configured.cloneArchitecture = "h12";
-            read = KRWReadH12;
             zero = KRWZeroH12;
             break;
         case 4:
@@ -163,11 +143,7 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
             configured.transientZeroWrite = YES;
             configured.zeroMapCount = 2;
             zero = KRWZeroRedirect;
-            if (redirectGeometry) {
-                configured.readCarrierKind = KRWReadCarrierNative;
-                configured.cloneArchitecture = "h13";
-                read = KRWReadH13;
-            }
+            if (redirectGeometry) configured.cloneArchitecture = "h13";
             break;
         case 5:
             configured.transientZeroWrite = redirectGeometry;
@@ -178,7 +154,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
             configured.transientZeroWrite = YES;
             configured.zeroMapCount = 1;
             if (redirectGeometry) {
-                read = KRWReadS6;
                 zero = KRWZeroS6;
             }
             break;
@@ -193,7 +168,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
             // the zero graph, while both read graphs use the same S9 model.
             configured.transientZeroWrite = redirectGeometry;
             configured.zeroMapCount = redirectGeometry ? 2 : 1;
-            read = KRWReadS9;
             zero = redirectGeometry ? KRWZeroRedirect : KRWZeroS9;
             break;
         case 10:
@@ -211,7 +185,7 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     // Legacy subtype 5 keeps the two-map zero carrier but saves the exact
     // caller procedure at plane 165. Other two-map callers use plane 163.
     configured.exactCallerProcedureLowPlane = configured.zeroMapCount == 2 && !(hwxCPUSubtype == 5 && legacyGeometry) ? 163 : 165;
-    KRWUseTemplates(&configured, read, zero);
+    KRWUseTemplates(&configured, zero);
 
     configured.staticKernelBase = layout->staticKernelBase;
     configured.imageSize = layout->imageSize;

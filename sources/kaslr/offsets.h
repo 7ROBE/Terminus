@@ -47,9 +47,7 @@ typedef struct {
     uint64_t bulkReadAckControlBase;
     uint64_t bulkReadAckDataBase;
     uint32_t aneGeneration;
-    uint32_t readPostObjectLinkOffset;
-    uint32_t readSinkLowPlane;
-    uint32_t readSinkHighPlane;
+    uint32_t redirectGeometry;
     uint32_t writeLowPlane;
     uint32_t writeHighPlane;
 } KRWKernelLayout;

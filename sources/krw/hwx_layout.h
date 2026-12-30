@@ -3,35 +3,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 enum {
-    KRWHWXNativeReadMapCount = 4,
-    KRWHWXGenericReadPromotedMapCount = 2,
-    KRWHWXGenericReadCommonMapCount = 2,
-    KRWHWXGenericReadPlaneCount = KRWHWXGenericReadPromotedMapCount + KRWHWXGenericReadCommonMapCount,
     KRWHWXMaximumZeroMapPairs = 2,
     KRWHWXMaximumWriteValueCount = 3,
     KRWHWXExactWriteMapCount = 6,
 };
-
-// Each offset is a byte count from the start of one SHA-256-verified HWX file.
-// The model patcher uses it to select a complete PlanarMap record.
-typedef struct {
-    NSUInteger mapFileOffsets[KRWHWXNativeReadMapCount];
-    NSUInteger commonInputIndex;
-    NSUInteger vectorCapacityRecords;
-} KRWHWXNativeReadLayout;
-
-// The generic H16/H18 carrier promotes two ordinary maps into the compiler's
-// existing two-member common group. Symbol relocations are file-relative.
-typedef struct {
-    NSUInteger promotedMapFileOffsets[KRWHWXGenericReadPromotedMapCount];
-    NSUInteger promotedPrefixRelocationFileOffsets[KRWHWXGenericReadPromotedMapCount];
-    NSUInteger promotedGroupRelocationFileOffsets[KRWHWXGenericReadPromotedMapCount];
-    NSUInteger commonMapFileOffsets[KRWHWXGenericReadCommonMapCount];
-    uint32_t commonSymbol;
-    NSUInteger commonInputIndex;
-    NSUInteger vectorCapacityRecords;
-    NSUInteger sourceRunLength;
-} KRWHWXGenericReadLayout;
 
 typedef struct {
     NSUInteger pairCount;
@@ -59,9 +34,6 @@ typedef struct {
     NSUInteger mapFileOffsets[KRWHWXExactWriteMapCount];
     NSUInteger loadControlFileOffset;
 } KRWHWXExactWriteLayout;
-
-FOUNDATION_EXPORT BOOL KRWHWXSelectReadLayout(const char* templateName, BOOL native, KRWHWXNativeReadLayout* nativeLayout, KRWHWXGenericReadLayout* genericLayout,
-                                              NSString* _Nullable* _Nullable errorMessage);
 
 FOUNDATION_EXPORT BOOL KRWHWXSelectZeroLayout(const char* templateName, NSUInteger expectedPairCount, KRWHWXZeroMapLayout* layout, NSString* _Nullable* _Nullable errorMessage);
 

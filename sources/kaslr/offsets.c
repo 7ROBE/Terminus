@@ -156,9 +156,8 @@ int krw_offsets_validate(const KRWKernelLayout* layout, char* reason, size_t rea
         return Fail(reason, reasonSize, "RemoteCall task offset is invalid");
     }
 
-    const bool legacy = layout->readPostObjectLinkOffset == 0 && layout->readSinkLowPlane == 235 && layout->readSinkHighPlane == 236 && layout->writeLowPlane == 91 && layout->writeHighPlane == 92;
-    const bool redirect =
-        layout->readPostObjectLinkOffset == 0x2710 && layout->readSinkLowPlane == 237 && layout->readSinkHighPlane == 238 && layout->writeLowPlane == 93 && layout->writeHighPlane == 94;
+    const bool legacy = !layout->redirectGeometry && layout->writeLowPlane == 91 && layout->writeHighPlane == 92;
+    const bool redirect = layout->redirectGeometry == 1 && layout->writeLowPlane == 93 && layout->writeHighPlane == 94;
     if (!legacy && !redirect) {
         return Fail(reason, reasonSize, "ANE geometry is invalid");
     }
@@ -231,14 +230,10 @@ int krw_offsets_find(const char* machine, const char* build, KRWKernelLayout* la
     }
     layout->aneGeneration = row->aneGeneration;
     if (row->geometry == KRWGeometryRedirect) {
-        layout->readPostObjectLinkOffset = 0x2710;
-        layout->readSinkLowPlane = 237;
-        layout->readSinkHighPlane = 238;
+        layout->redirectGeometry = 1;
         layout->writeLowPlane = 93;
         layout->writeHighPlane = 94;
     } else {
-        layout->readSinkLowPlane = 235;
-        layout->readSinkHighPlane = 236;
         layout->writeLowPlane = 91;
         layout->writeHighPlane = 92;
     }

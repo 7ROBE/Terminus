@@ -12,25 +12,7 @@
 
 int main(void) {
     @autoreleasepool {
-        KRWHWXNativeReadLayout native = {0};
-        KRWHWXGenericReadLayout generic = {0};
         NSString* error = nil;
-        CHECK(KRWHWXSelectReadLayout("read_h12_template", YES, &native, &generic, &error));
-        CHECK(native.mapFileOffsets[0] == 0x52bc);
-        CHECK(native.mapFileOffsets[3] == 0x55ec);
-
-        const char* genericNames[] = {
-            "read_template",
-            "read_s6_template",
-            "read_s9_template",
-        };
-        for (NSUInteger i = 0; i < 3; ++i) {
-            CHECK(KRWHWXSelectReadLayout(genericNames[i], NO, &native, &generic, &error));
-            CHECK(generic.commonMapFileOffsets[0] == 0x5608);
-            CHECK(generic.commonMapFileOffsets[1] == 0x573c);
-        }
-        CHECK(!KRWHWXSelectReadLayout("unknown", NO, &native, &generic, &error));
-
         const char* zeroNames[] = {
             "zero_template", "zero_h12_template", "zero_h18_template", "zero_s6_template", "zero_s9_template",
         };

@@ -3,11 +3,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef NS_ENUM(uint8_t, KRWReadCarrierKind) {
-    KRWReadCarrierGeneric,
-    KRWReadCarrierNative,
-};
-
 // One runtime target descriptor. All addresses are unslid kernel virtual byte
 // addresses copied from KRWKernelLayout. All sizes and scratch offsets are
 // bytes. Plane values are ANE tensor-plane indices, and map counts count model
@@ -24,9 +19,6 @@ typedef struct {
     BOOL socketCompatible;
     // Some confirmed carriers return a live program after their mapped store.
     BOOL acceptsCompletedLoad;
-    // Native and generic read models have different PlanarMap graph shapes.
-    KRWReadCarrierKind readCarrierKind;
-
     uint64_t staticKernelBase;
     uint64_t imageSize;
     uint64_t traceRingBase;
@@ -58,9 +50,6 @@ typedef struct {
     int32_t bulkReadAckFlavor;
     uint32_t bulkReadAckCount;
 
-    uint32_t readPostObjectLinkOffset;
-    uint32_t readSinkLowPlane;
-    uint32_t readSinkHighPlane;
     uint32_t hwxCPUSubtype;
     uint32_t writeLowPlane;
     uint32_t writeHighPlane;
@@ -70,9 +59,6 @@ typedef struct {
     // Non-null selects the compiler-clone transport for this ANE architecture.
     const char* _Nullable cloneArchitecture;
 
-    const char* readTemplate;
-    size_t readTemplateSize;
-    const char* readTemplateSHA256;
     const char* writeTemplate;
     size_t writeTemplateSize;
     const char* writeTemplateSHA256;

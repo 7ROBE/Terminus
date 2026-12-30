@@ -4,59 +4,12 @@
 
 typedef struct {
     const char* name;
-    KRWHWXGenericReadLayout layout;
-} KRWGenericReadEntry;
-
-typedef struct {
-    const char* name;
     KRWHWXZeroMapLayout layout;
 } KRWZeroEntry;
 
 /* These byte offsets belong to the bundled model files. templateNamed:
  * verifies each complete file by length and SHA-256 before this table is used,
  * so a changed compiler output cannot redirect a model patch. */
-static const KRWHWXNativeReadLayout kNativeRead = {
-    .mapFileOffsets = {0x52bc, 0x53cc, 0x54dc, 0x55ec},
-    .commonInputIndex = 0x10,
-    .vectorCapacityRecords = 0x20,
-};
-
-static const KRWGenericReadEntry kGenericReads[] = {
-    {"read_template",
-     {
-         .promotedMapFileOffsets = {0x4798, 0x48cc},
-         .promotedPrefixRelocationFileOffsets = {0x1ed0, 0x1f18},
-         .promotedGroupRelocationFileOffsets = {0x1ed8, 0x1f20},
-         .commonMapFileOffsets = {0x5608, 0x573c},
-         .commonSymbol = 0x50,
-         .commonInputIndex = 0x11,
-         .vectorCapacityRecords = 0x20,
-         .sourceRunLength = 7,
-     }},
-    {"read_s6_template",
-     {
-         .promotedMapFileOffsets = {0x4798, 0x48cc},
-         .promotedPrefixRelocationFileOffsets = {0x1e70, 0x1eb8},
-         .promotedGroupRelocationFileOffsets = {0x1e78, 0x1ec0},
-         .commonMapFileOffsets = {0x5608, 0x573c},
-         .commonSymbol = 0x50,
-         .commonInputIndex = 0x11,
-         .vectorCapacityRecords = 0x20,
-         .sourceRunLength = 7,
-     }},
-    {"read_s9_template",
-     {
-         .promotedMapFileOffsets = {0x4798, 0x48cc},
-         .promotedPrefixRelocationFileOffsets = {0x1e78, 0x1ec0},
-         .promotedGroupRelocationFileOffsets = {0x1e80, 0x1ec8},
-         .commonMapFileOffsets = {0x5608, 0x573c},
-         .commonSymbol = 0x50,
-         .commonInputIndex = 0x11,
-         .vectorCapacityRecords = 0x20,
-         .sourceRunLength = 7,
-     }},
-};
-
 static const KRWZeroEntry kZeroLayouts[] = {
     {"zero_template",
      {
@@ -96,26 +49,6 @@ static const KRWZeroEntry kZeroLayouts[] = {
 static BOOL KRWHWXFail(NSString* _Nullable* _Nullable message, const char* name) {
     if (message) *message = [NSString stringWithFormat:@"no sealed HWX layout for %s", name ?: "missing template"];
     return NO;
-}
-
-BOOL KRWHWXSelectReadLayout(const char* name, BOOL native, KRWHWXNativeReadLayout* nativeLayout, KRWHWXGenericReadLayout* genericLayout, NSString* _Nullable* _Nullable errorMessage) {
-    if (!name || !nativeLayout || !genericLayout) return KRWHWXFail(errorMessage, name);
-    memset(nativeLayout, 0, sizeof(*nativeLayout));
-    memset(genericLayout, 0, sizeof(*genericLayout));
-    if (native) {
-        if (strcmp(name, "read_h12_template") && strcmp(name, "read_h13_template")) {
-            return KRWHWXFail(errorMessage, name);
-        }
-        *nativeLayout = kNativeRead;
-        return YES;
-    }
-    for (NSUInteger i = 0; i < sizeof(kGenericReads) / sizeof(*kGenericReads); ++i) {
-        if (!strcmp(name, kGenericReads[i].name)) {
-            *genericLayout = kGenericReads[i].layout;
-            return YES;
-        }
-    }
-    return KRWHWXFail(errorMessage, name);
 }
 
 BOOL KRWHWXSelectZeroLayout(const char* name, NSUInteger expectedPairCount, KRWHWXZeroMapLayout* layout, NSString* _Nullable* _Nullable errorMessage) {
