@@ -13,8 +13,8 @@ enum {
     KRWHWXExactWriteMapCount = 6,
 };
 
-// Resolved from the sealed HWX runtime section, symbol table, and relocation
-// table. Offsets are file-relative and point at PlanarMap descriptions.
+// Each offset is a byte count from the start of one SHA-256-verified HWX file.
+// The model patcher uses it to select a complete PlanarMap record.
 typedef struct {
     NSUInteger mapFileOffsets[KRWHWXNativeReadMapCount];
     NSUInteger commonInputIndex;
@@ -63,32 +63,21 @@ typedef struct {
     NSUInteger loadControlFileOffset;
 } KRWHWXExactWriteLayout;
 
-FOUNDATION_EXPORT BOOL KRWHWXResolveNativeReadLayout(
-    NSData *data,
-    const uint32_t *requiredPlanes,
-    KRWHWXNativeReadLayout *layout,
+FOUNDATION_EXPORT BOOL KRWHWXSelectReadLayout(
+    const char *templateName,
+    BOOL native,
+    KRWHWXNativeReadLayout *nativeLayout,
+    KRWHWXGenericReadLayout *genericLayout,
     NSString * _Nullable * _Nullable errorMessage);
 
-FOUNDATION_EXPORT BOOL KRWHWXResolveGenericReadLayout(
-    NSData *data,
-    const uint32_t *requiredPlanes,
-    KRWHWXGenericReadLayout *layout,
-    NSString * _Nullable * _Nullable errorMessage);
-
-FOUNDATION_EXPORT BOOL KRWHWXResolveZeroMapLayout(
-    NSData *data,
+FOUNDATION_EXPORT BOOL KRWHWXSelectZeroLayout(
+    const char *templateName,
     NSUInteger expectedPairCount,
     KRWHWXZeroMapLayout *layout,
     NSString * _Nullable * _Nullable errorMessage);
 
-FOUNDATION_EXPORT BOOL KRWHWXResolveMaximumWriteLayout(
-    NSData *data,
-    KRWHWXMaximumWriteLayout *layout,
-    NSString * _Nullable * _Nullable errorMessage);
-
-FOUNDATION_EXPORT BOOL KRWHWXResolveExactWriteLayout(
-    NSData *data,
-    KRWHWXExactWriteLayout *layout,
-    NSString * _Nullable * _Nullable errorMessage);
+FOUNDATION_EXPORT void KRWHWXSelectWriteLayouts(
+    KRWHWXMaximumWriteLayout *maximumLayout,
+    KRWHWXExactWriteLayout *exactLayout);
 
 NS_ASSUME_NONNULL_END

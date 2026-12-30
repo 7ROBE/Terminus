@@ -311,67 +311,24 @@ static BOOL KRWSocketWrite(KRWContext *context, uint64_t address,
                                     sha:@(_target.zeroTemplateSHA256)
                                   error:error];
     if (!_zeroTemplate) return NO;
+
     NSString *layoutError = nil;
-    if (!KRWHWXResolveMaximumWriteLayout(
-            _writeTemplate, &_maximumWriteLayout, &layoutError)) {
-        return [self fail:[NSString stringWithFormat:
-            @"maximum-write HWX layout rejected: %@",
-            layoutError ?: @"unknown layout failure"]
-                         code:10 error:error];
-    }
+    KRWHWXSelectWriteLayouts(&_maximumWriteLayout, &_exactWriteLayout);
     _maximumWriteLayoutReady = YES;
-    layoutError = nil;
-    if (!KRWHWXResolveExactWriteLayout(
-            _exactWriteTemplate, &_exactWriteLayout, &layoutError)) {
-        return [self fail:[NSString stringWithFormat:
-            @"exact-write HWX layout rejected: %@",
-            layoutError ?: @"unknown layout failure"]
-                         code:10 error:error];
-    }
     _exactWriteLayoutReady = YES;
-    layoutError = nil;
-    if (nativeRead) {
-        const uint32_t requiredPlanes[KRWHWXNativeReadMapCount] = {
-            _target.readSinkLowPlane, 251,
-            _target.readSinkHighPlane, 252,
-        };
-        if (!KRWHWXResolveNativeReadLayout(
-                _readTemplate, requiredPlanes, &_nativeReadLayout,
-                &layoutError)) {
-            return [self fail:[NSString stringWithFormat:
-                @"native read HWX layout rejected: %@",
-                layoutError ?: @"unknown layout failure"]
-                             code:10 error:error];
-        }
-        _nativeReadLayoutReady = YES;
-        memset(&_genericReadLayout, 0, sizeof(_genericReadLayout));
-        _genericReadLayoutReady = NO;
-    } else {
-        memset(&_nativeReadLayout, 0, sizeof(_nativeReadLayout));
-        _nativeReadLayoutReady = NO;
-        const uint32_t requiredPlanes[KRWHWXGenericReadPlaneCount] = {
-            _target.readSinkLowPlane, _target.readSinkHighPlane,
-            251, 252,
-        };
-        if (!KRWHWXResolveGenericReadLayout(
-                _readTemplate, requiredPlanes, &_genericReadLayout,
-                &layoutError)) {
-            return [self fail:[NSString stringWithFormat:
-                @"generic read HWX layout rejected: %@",
-                layoutError ?: @"unknown layout failure"]
-                             code:10 error:error];
-        }
-        _genericReadLayoutReady = YES;
-    }
-    layoutError = nil;
-    if (!KRWHWXResolveZeroMapLayout(
-            _zeroTemplate, _target.zeroMapCount, &_zeroMapLayout,
+    if (!KRWHWXSelectReadLayout(
+            _target.readTemplate, nativeRead, &_nativeReadLayout,
+            &_genericReadLayout, &layoutError) ||
+        !KRWHWXSelectZeroLayout(
+            _target.zeroTemplate, _target.zeroMapCount, &_zeroMapLayout,
             &layoutError)) {
         return [self fail:[NSString stringWithFormat:
-            @"zero HWX layout rejected: %@",
+            @"HWX layout rejected: %@",
             layoutError ?: @"unknown layout failure"]
                          code:10 error:error];
     }
+    _nativeReadLayoutReady = nativeRead;
+    _genericReadLayoutReady = !nativeRead;
     _zeroMapLayoutReady = YES;
     [self emit:@"KRW model templates verified"];
     return YES;

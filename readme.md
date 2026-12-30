@@ -34,6 +34,10 @@ The live ANE subtype and the selected driver geometry choose one sealed model
 set. Each row includes the kernel ranges, socket globals, and RemoteCall
 layout used for that exact build.
 
+[hwx_layout.m](sources/krw/hwx_layout.m) contains the byte offsets for each
+bundled model. Terminus checks the complete model length and SHA-256 before it
+uses those offsets.
+
 ## ANE parser bug
 
 ANE models describe their inputs and outputs as numbered planes. As of iOS
