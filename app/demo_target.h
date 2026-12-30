@@ -23,6 +23,7 @@ typedef struct {
     uint64_t self_task;
 
     uint32_t proc_pid;
+    uint32_t proc_name;
     uint32_t proc_ro;
     uint32_t proc_pid_hash_link;
     uint32_t proc_ro_task;
