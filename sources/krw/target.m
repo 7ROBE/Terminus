@@ -19,6 +19,16 @@ typedef NS_ENUM(NSUInteger, KRWTemplateID) {
     KRWZeroS9,
 };
 
+typedef struct {
+    uint8_t subtype;
+    uint8_t redirect;
+    uint8_t mapCount;
+    BOOL transientZero;
+    BOOL completedLoad;
+    KRWTemplateID zeroTemplate;
+    const char* cloneArchitecture;
+} KRWCarrierPlan;
+
 static const KRWTemplate kTemplates[] = {
     [KRWWriteMaximum] = {"write_max_template", 81920, "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280"},
     [KRWWriteExact] = {"write_exact6_template", 81920, "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636"},
@@ -27,6 +37,16 @@ static const KRWTemplate kTemplates[] = {
     [KRWZeroRedirect] = {"zero_h18_template", 81920, "c12e9328a4a7a0c16a402ad9a9706ba77c3a480853ebaab8f4db116c8747b83d"},
     [KRWZeroS6] = {"zero_s6_template", 65536, "033b23a9b4f4d9cca3fd2621b0ffca87e0aa706f16e91f66a9d2d991206ff931"},
     [KRWZeroS9] = {"zero_s9_template", 65536, "9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe"},
+};
+
+// The live ANE subtype and the exact kernel's map geometry select one sealed
+// carrier set. A missing pair is unsupported and stops before ANE starts.
+static const KRWCarrierPlan kPlans[] = {
+    {3, 0, 1, YES, NO, KRWZeroH12, "h12"},       {4, 0, 2, YES, NO, KRWZeroRedirect, NULL}, {4, 1, 2, YES, NO, KRWZeroRedirect, "h13"},
+    {5, 0, 2, NO, NO, KRWZeroRedirect, NULL},     {5, 1, 2, YES, NO, KRWZeroRedirect, NULL}, {6, 0, 1, YES, NO, KRWZeroGeneric, NULL},
+    {6, 1, 1, YES, NO, KRWZeroS6, NULL},          {7, 0, 1, NO, NO, KRWZeroGeneric, NULL},    {7, 1, 2, YES, YES, KRWZeroRedirect, NULL},
+    {9, 0, 1, NO, NO, KRWZeroS9, NULL},           {9, 1, 2, YES, NO, KRWZeroRedirect, NULL}, {10, 0, 1, NO, NO, KRWZeroGeneric, NULL},
+    {10, 1, 2, YES, NO, KRWZeroRedirect, NULL},   {11, 0, 1, NO, NO, KRWZeroGeneric, NULL},   {11, 1, 2, YES, NO, KRWZeroRedirect, NULL},
 };
 
 static BOOL KRWTargetFail(NSString* _Nullable* _Nullable errorMessage, NSString* message) {
@@ -116,72 +136,29 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
         return KRWTargetFail(errorMessage, @"the derived ANE carrier geometry has no supported model plan");
     }
 
-    KRWTarget configured = {0};
-    configured.hwxCPUSubtype = hwxCPUSubtype;
-    configured.writeLowPlane = layout->writeLowPlane;
-    configured.writeHighPlane = layout->writeHighPlane;
-    // The live ANE service supplies the subtype. The exact kernelcache
-    // supplies the plane geometry. Together they select one sealed carrier
-    // set; an absent switch result stops before any model reaches ANE.
-    KRWTemplateID zero = KRWZeroGeneric;
-    switch (hwxCPUSubtype) {
-        case 3:
-            if (!legacyGeometry) break;
-            configured.transientZeroWrite = YES;
-            configured.zeroMapCount = 1;
-            configured.cloneArchitecture = "h12";
-            zero = KRWZeroH12;
+    const KRWCarrierPlan* plan = NULL;
+    for (NSUInteger i = 0; i < sizeof(kPlans) / sizeof(kPlans[0]); ++i) {
+        if (kPlans[i].subtype == hwxCPUSubtype && kPlans[i].redirect == redirectGeometry) {
+            plan = &kPlans[i];
             break;
-        case 4:
-            // Later H13 drivers use the legacy stack planes. The generic
-            // read graph supports both geometries; the native H13 graph has
-            // only the redirect-plane maps.
-            configured.transientZeroWrite = YES;
-            configured.zeroMapCount = 2;
-            zero = KRWZeroRedirect;
-            if (redirectGeometry) configured.cloneArchitecture = "h13";
-            break;
-        case 5:
-            configured.transientZeroWrite = redirectGeometry;
-            configured.zeroMapCount = 2;
-            zero = KRWZeroRedirect;
-            break;
-        case 6:
-            configured.transientZeroWrite = YES;
-            configured.zeroMapCount = 1;
-            if (redirectGeometry) {
-                zero = KRWZeroS6;
-            }
-            break;
-        case 7:
-            configured.transientZeroWrite = redirectGeometry;
-            configured.acceptsCompletedLoad = redirectGeometry;
-            configured.zeroMapCount = redirectGeometry ? 2 : 1;
-            zero = redirectGeometry ? KRWZeroRedirect : KRWZeroGeneric;
-            break;
-        case 9:
-            // S9 has native one-map and two-map model sets. Geometry chooses
-            // the zero graph, while both read graphs use the same S9 model.
-            configured.transientZeroWrite = redirectGeometry;
-            configured.zeroMapCount = redirectGeometry ? 2 : 1;
-            zero = redirectGeometry ? KRWZeroRedirect : KRWZeroS9;
-            break;
-        case 10:
-        case 11:
-            configured.transientZeroWrite = redirectGeometry;
-            configured.zeroMapCount = redirectGeometry ? 2 : 1;
-            zero = redirectGeometry ? KRWZeroRedirect : KRWZeroGeneric;
-            break;
-        default:
-            break;
+        }
     }
-    if (configured.zeroMapCount == 0) {
+    if (!plan) {
         return KRWTargetFail(errorMessage, [NSString stringWithFormat:@"ANE subtype %u has no confirmed plan for %@ geometry", hwxCPUSubtype, redirectGeometry ? @"redirect" : @"legacy"]);
     }
+    KRWTarget configured = {
+        .transientZeroWrite = plan->transientZero,
+        .acceptsCompletedLoad = plan->completedLoad,
+        .zeroMapCount = plan->mapCount,
+        .cloneArchitecture = plan->cloneArchitecture,
+        .hwxCPUSubtype = hwxCPUSubtype,
+        .writeLowPlane = layout->writeLowPlane,
+        .writeHighPlane = layout->writeHighPlane,
+    };
     // Legacy subtype 5 keeps the two-map zero carrier but saves the exact
     // caller procedure at plane 165. Other two-map callers use plane 163.
     configured.exactCallerProcedureLowPlane = configured.zeroMapCount == 2 && !(hwxCPUSubtype == 5 && legacyGeometry) ? 163 : 165;
-    KRWUseTemplates(&configured, zero);
+    KRWUseTemplates(&configured, plan->zeroTemplate);
 
     configured.staticKernelBase = layout->staticKernelBase;
     configured.traceRingCounter = layout->traceRingCounter;
