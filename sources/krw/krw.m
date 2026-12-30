@@ -89,19 +89,6 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
     return [directory URLByAppendingPathComponent:name];
 }
 
-- (NSString*)bundledKernelcachePathForMachine:(NSString*)machine build:(NSString*)build {
-    NSArray<NSString*>* names = @[
-        [NSString stringWithFormat:@"kernelcache.%@-%@", machine, build],
-        [NSString stringWithFormat:@"kernelcache.%@-%@", machine.lowercaseString, build],
-        @"kernelcache",
-    ];
-    for (NSString* name in names) {
-        NSString* path = [NSBundle.mainBundle pathForResource:name ofType:nil];
-        if (path.length) return path;
-    }
-    return nil;
-}
-
 - (BOOL)downloadKernelcacheToURL:(NSURL*)url machine:(NSString*)machine build:(NSString*)build {
     NSString* board = SysctlString("hw.target");
     if (!board.length) {
@@ -207,29 +194,23 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
     }
 
     const unsigned timeoutSeconds = kKASLRDisclosureTimeoutSeconds;
-    NSString* kernelcachePath = [self bundledKernelcachePathForMachine:machine build:build];
-    BOOL bundled = kernelcachePath.length != 0;
     NSURL* cacheURL = [self kernelcacheCacheURLForMachine:machine build:build];
-    BOOL preexistingCache = !bundled && [NSFileManager.defaultManager fileExistsAtPath:cacheURL.path];
-    if (bundled) [self emit:@"KASLR using bundled exact-build kernelcache"];
+    BOOL preexistingCache = [NSFileManager.defaultManager fileExistsAtPath:cacheURL.path];
 
     KSLideStatus status = KSLideStatusError;
     KSLideResult result = {0};
     NSString* writableDirectory = self.documentsURL.path;
     for (NSUInteger attempt = 0; attempt < 2; ++attempt) {
-        if (!bundled) {
-            if (![NSFileManager.defaultManager fileExistsAtPath:cacheURL.path] && ![self downloadKernelcacheToURL:cacheURL machine:machine build:build]) {
-                return [self fail:@"could not download the exact-build kernelcache" code:12 error:error];
-            }
-            kernelcachePath = cacheURL.path;
-            [self emit:preexistingCache ? @"KASLR using cached exact-build kernelcache" : @"KASLR exact-build kernelcache ready"];
+        if (![NSFileManager.defaultManager fileExistsAtPath:cacheURL.path] && ![self downloadKernelcacheToURL:cacheURL machine:machine build:build]) {
+            return [self fail:@"could not download the exact-build kernelcache" code:12 error:error];
         }
+        [self emit:preexistingCache ? @"KASLR using cached exact-build kernelcache" : @"KASLR exact-build kernelcache ready"];
 
         [self emit:[NSString stringWithFormat:@"KASLR disclosure and target derivation starting "
                                                "(timeout=%u seconds)",
                                               timeoutSeconds]];
-        status = kslide_resolve(kernelcachePath.fileSystemRepresentation, writableDirectory.fileSystemRepresentation, timeoutSeconds, &result);
-        if (status != KSLideStatusKernelcacheUnavailable || bundled || !preexistingCache || attempt != 0) break;
+        status = kslide_resolve(cacheURL.path.fileSystemRepresentation, writableDirectory.fileSystemRepresentation, timeoutSeconds, &result);
+        if (status != KSLideStatusKernelcacheUnavailable || !preexistingCache || attempt != 0) break;
 
         [self emit:@"KASLR cached kernelcache rejected; downloading a fresh copy"];
         [NSFileManager.defaultManager removeItemAtURL:cacheURL error:nil];
