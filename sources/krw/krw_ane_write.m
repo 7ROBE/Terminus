@@ -30,10 +30,6 @@ static const uint64_t kExactLogBufferOffset = 0x29d0ULL;
 static const uint64_t kExactLogRecordSize = 0x30ULL;
 static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
 
-static BOOL UsesComposedExactWrite(const KRWTarget* target) {
-    return target && target->transientZeroWrite;
-}
-
 static BOOL UsesH12Carrier(const KRWTarget* target) {
     return target && target->hwxCPUSubtype == 3;
 }
@@ -73,7 +69,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
                     (result.loadError.code == 53 || result.loadError.code == 59) && underlying.unsignedIntValue == 1 && stage.unsignedIntValue == 4;
     if (!expected) {
         return [self fail:[NSString stringWithFormat:@"%@ did not reach the pinned post-store failure: loaded=%d handle=%llu error=%@", op, result.loaded, result.programHandle,
-                                                     result.errorChain ?: @"missing-result"]
+                                                     result.loadError.localizedDescription ?: @"missing-result"]
                      code:22
                     error:error];
     }
@@ -258,12 +254,18 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     do {                                                 \
         writes[count++] = (ExactScratchWrite){(a), (v)}; \
     } while (0)
+    const uint64_t zeroFields[] = {
+        context + 0x18, procedure, procedure + 0xa0, procedure + 0xa8, procedure + 0xb0, procedure + 0xb8, procedure + 0xc0, procedure + 0x148, procedure + 0x150,
+        procedure + 0x1f0, descriptor + 0x38, descriptor + 0x48, descriptor + 0x60, metadata + 0x08, metadata + 0x48, metadata + 0x50, triples, triples + 8,
+        triples + 0x10, logVector + 0x20, logVector + 0x28, logVector + 0x30, logVector + 0x38, logVector + 0x40, bindDescriptor + 0x38, bindDescriptor + 0x60,
+        bindDescriptor + 0x70, bindMetadata + 0x48, bindMetadata + 0x50,
+    };
+    for (NSUInteger i = 0; i < sizeof(zeroFields) / sizeof(zeroFields[0]); ++i) EXACT_SCRATCH_WRITE(zeroFields[i], 0);
     EXACT_SCRATCH_WRITE(context + 0xa0, stateVector);
     EXACT_SCRATCH_WRITE(context + 0xa8, stateVector + kExactStateCount * sizeof(uint64_t));
     // Slots 0 through 8 hold parser caches. Slot 9 receives one owned state.
     EXACT_SCRATCH_WRITE(context + 0xb0, stateVector + (kExactStateCount + 1) * sizeof(uint64_t));
     // Keep the packed plane name and kind inside a non-wrapping interval.
-    EXACT_SCRATCH_WRITE(context + 0x18, 0);
     EXACT_SCRATCH_WRITE(context + 0xd8, 1);
     // Every rebuilt record vector starts at index 0. Reusing index 9 would fail
     // the later nine-record builder's strict index bound.
@@ -274,48 +276,23 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         EXACT_SCRATCH_WRITE(laneState, 1);
         EXACT_SCRATCH_WRITE(laneState + 8, 0);
     }
-    EXACT_SCRATCH_WRITE(procedure, 0);
     EXACT_SCRATCH_WRITE(procedure + 0x40, logVector);
     EXACT_SCRATCH_WRITE(procedure + 0x50, triples);
     EXACT_SCRATCH_WRITE(procedure + 0x58, triples + 0x18);
-    // Publish the live bind only after the complete graph is ready.
-    EXACT_SCRATCH_WRITE(procedure + 0xa0, 0);
-    EXACT_SCRATCH_WRITE(procedure + 0xa8, 0);
-    EXACT_SCRATCH_WRITE(procedure + 0xb0, 0);
-    EXACT_SCRATCH_WRITE(procedure + 0xb8, 0);
-    EXACT_SCRATCH_WRITE(procedure + 0xc0, 0);
     // This one-entry vector writes through the range at procedure+0x118.
     EXACT_SCRATCH_WRITE(procedure + 0x100, descriptorVector);
     EXACT_SCRATCH_WRITE(procedure + 0x108, descriptorVector + 8);
     // Controls replace +0x118/+0x120 with the requested output interval.
     EXACT_SCRATCH_WRITE(procedure + 0x130, metadataVector);
     EXACT_SCRATCH_WRITE(procedure + 0x138, metadataVector + 8);
-    EXACT_SCRATCH_WRITE(procedure + 0x148, 0);
-    EXACT_SCRATCH_WRITE(procedure + 0x150, 0);
-    EXACT_SCRATCH_WRITE(procedure + 0x1f0, 0);
     EXACT_SCRATCH_WRITE(descriptorVector, descriptor);
     // Resource kind 2 selects helper type 9.
     EXACT_SCRATCH_WRITE(descriptor + 0x30, 2ULL << 16);
-    EXACT_SCRATCH_WRITE(descriptor + 0x38, 0);
-    EXACT_SCRATCH_WRITE(descriptor + 0x48, 0);
-    EXACT_SCRATCH_WRITE(descriptor + 0x60, 0);
     EXACT_SCRATCH_WRITE(metadataVector, metadata);
     // The type-10 sentinel uses a separate descriptor and metadata pair.
-    EXACT_SCRATCH_WRITE(metadata + 0x08, 0);
-    EXACT_SCRATCH_WRITE(metadata + 0x48, 0);
-    EXACT_SCRATCH_WRITE(metadata + 0x50, 0);
-    EXACT_SCRATCH_WRITE(triples, 0);
-    EXACT_SCRATCH_WRITE(triples + 8, 0);
-    EXACT_SCRATCH_WRITE(triples + 0x10, 0);
     // begin/current/end at +0x08/+0x10/+0x18 select the empty-vector path.
     EXACT_SCRATCH_WRITE(logVector + 0x08, logBufferEnd);
     EXACT_SCRATCH_WRITE(logVector + 0x18, logBufferEnd);
-    // Clear the unordered-map header that follows the vector.
-    EXACT_SCRATCH_WRITE(logVector + 0x20, 0);
-    EXACT_SCRATCH_WRITE(logVector + 0x28, 0);
-    EXACT_SCRATCH_WRITE(logVector + 0x30, 0);
-    EXACT_SCRATCH_WRITE(logVector + 0x38, 0);
-    EXACT_SCRATCH_WRITE(logVector + 0x40, 0);
     EXACT_SCRATCH_WRITE(logVector + 0x48, 0x3f800000ULL);
     for (NSUInteger i = 1; i < kExactBindVectorCapacity; ++i) {
         EXACT_SCRATCH_WRITE(descriptorVector + i * sizeof(uint64_t), descriptor);
@@ -326,14 +303,9 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     EXACT_SCRATCH_WRITE(procedure + KRWExactBindVectorOffset, bindDescriptorVector);
     EXACT_SCRATCH_WRITE(procedure + KRWExactBindVectorOffset + 8, bindDescriptorVector + kExactBindVectorCapacity * sizeof(uint64_t));
     EXACT_SCRATCH_WRITE(bindDescriptor + 0x30, 2ULL << 16);
-    EXACT_SCRATCH_WRITE(bindDescriptor + 0x38, 0);
     EXACT_SCRATCH_WRITE(bindDescriptor + 0x48, bindMetadata);
-    EXACT_SCRATCH_WRITE(bindDescriptor + 0x60, 0);
-    EXACT_SCRATCH_WRITE(bindDescriptor + 0x70, 0);
     // Type 10 skips the bind. Type 9 remains exclusive to exact output.
     EXACT_SCRATCH_WRITE(bindMetadata + 0x08, 10);
-    EXACT_SCRATCH_WRITE(bindMetadata + 0x48, 0);
-    EXACT_SCRATCH_WRITE(bindMetadata + 0x50, 0);
     EXACT_SCRATCH_WRITE(context + 0x28, 0x40000);
 #undef EXACT_SCRATCH_WRITE
     NSCAssert(count <= sizeof(writes) / sizeof(writes[0]), @"exact scratch write table overflow");
@@ -373,7 +345,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         return [self fail:@"write64_exact target window overflow" code:29 error:error];
     }
     const BOOL h12DirectZero = UsesH12Carrier(&_target) && value == 0;
-    if (UsesComposedExactWrite(&_target) && !h12DirectZero) {
+    if (_target.transientZeroWrite && !h12DirectZero) {
         // Zero then max writes an exact value; UINT64_MAX needs no clear.
         const BOOL transientTargetZero = value != UINT64_MAX;
         BOOL issued = transientTargetZero ? [self composedWrite64AtAddress:address value:value error:error] : [self write64MaxAtAddress:address value:value error:error];

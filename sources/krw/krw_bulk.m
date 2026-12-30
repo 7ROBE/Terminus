@@ -12,10 +12,6 @@ enum { kBulkFlavor = 3, kBulkCount = 4, kBulkAckFlavor = 5, kBulkAckCount = 12 }
 
 _Static_assert(HOST_VM_INFO64_COUNT == 0x68, "24B156 HOST_VM_INFO64 count changed");
 
-static BOOL BulkUsesComposedExactWrite(const KRWTarget* target) {
-    return target && target->transientZeroWrite;
-}
-
 static uint64_t BulkElapsedMilliseconds(uint64_t startTicks) {
     if (!startTicks) return 0;
     static mach_timebase_info_data_t timebase;
@@ -125,7 +121,7 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     KRWModelLoadResult* ackZeroResult = nil;
     KRWModelLoadResult* ackMaxResult = nil;
     BOOL redirected = NO;
-    if (BulkUsesComposedExactWrite(&_target) && _target.zeroMapCount == 1) {
+    if (_target.transientZeroWrite && _target.zeroMapCount == 1) {
         // H12's carrier returns only after both stores are visible, so its
         // successful zero load can be released as soon as the cache confirms
         // the final pointer.
@@ -216,7 +212,7 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     KRWModelLoadResult* maxResult = nil;
     if (monotonic) {
         issued = [self write64MaxAtAddress:_bulk.control + 0x18 value:value loadResult:&maxResult error:error];
-    } else if (BulkUsesComposedExactWrite(&_target)) {
+    } else if (_target.transientZeroWrite) {
         // The acknowledgement cache treats the pointer field as data, so it
         // safely observes the zero+max pair without dereferencing the zero.
         issued = [self composedWrite64AtAddress:_bulk.control + 0x18 value:value zeroLoadResult:&zeroResult maxLoadResult:&maxResult error:error];
@@ -291,7 +287,7 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         // read stops using the half-configured cache.
         NSError* directError = nil;
         BOOL directRestore = NO;
-        if (BulkUsesComposedExactWrite(&_target) && _target.zeroMapCount == 1) {
+        if (_target.transientZeroWrite && _target.zeroMapCount == 1) {
             directRestore = [self composedWrite64AtAddress:_bulk.control + 0x18 value:_bulk.originalData error:&directError];
         } else {
             directRestore = [self write64MaxAtAddress:_bulk.control + 0x18 value:_bulk.originalData error:&directError];
@@ -335,7 +331,7 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
                 // asynchronous carrier needs the measured visibility bound.
                 usleep(1200 * 1000);
             }
-        } else if (BulkUsesComposedExactWrite(&_target) && _target.zeroMapCount == 1) {
+        } else if (_target.transientZeroWrite && _target.zeroMapCount == 1) {
             ackRestored = [self composedWrite64AtAddress:_bulk.ackControl + 0x18 value:_bulk.ackOriginalData zeroLoadResult:&ackRestoreZero maxLoadResult:&ackRestoreMax error:&restoreError];
         } else {
             ackRestored = [self write64ExactAtAddress:_bulk.ackControl + 0x18 value:_bulk.ackOriginalData error:&restoreError];

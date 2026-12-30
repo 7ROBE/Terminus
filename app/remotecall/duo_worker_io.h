@@ -27,11 +27,6 @@ typedef struct {
 } RCDuoTROPlan;
 
 typedef struct {
-    uint64_t kernelSP;
-    uint64_t troSlot;
-    uint64_t savedTro;
-    uint64_t savedMask;
-    uint64_t mutexReadback;
     uint32_t phase;
     uint32_t flags;
 } RCDuoTROResult;

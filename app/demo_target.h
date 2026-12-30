@@ -55,7 +55,7 @@ FOUNDATION_EXPORT BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc);
 
 /// Resolves the task owned by a proc through the live proc and proc_ro
 /// relationship. Both addresses are canonical kernel byte addresses.
-FOUNDATION_EXPORT BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task);
+FOUNDATION_EXPORT BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task, uint64_t* thread, uint64_t* threadRO, uint32_t* ctid);
 
 /// Resolves one Mach port name in the given task to its kernel object. The
 /// task owns the IPC table and each entry for the lifetime of its port.

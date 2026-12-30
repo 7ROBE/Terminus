@@ -3,9 +3,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Identifies the model behavior that the transport must account for. Read
-// models have a different retry rule during socket-carrier setup because a
-// rejected load can still complete its mapped store.
+// Identifies the mapped store performed by one ANE model.
 typedef NS_ENUM(NSUInteger, KRWModelOperation) {
     KRWModelOperationZero,
     KRWModelOperationMaximum,
@@ -18,7 +16,6 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 @property(nonatomic) uint64_t programHandle;
 @property(nonatomic) uint32_t numInputs;
 @property(nonatomic) uint32_t numOutputs;
-@property(nonatomic, copy) NSString* errorChain;
 @property(nonatomic, strong, nullable) NSError* loadError;
 @end
 

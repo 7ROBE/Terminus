@@ -118,7 +118,7 @@ static BOOL RCProcNameMatches(const RCDemoLayout* layout, uint64_t proc, const c
     return length > 0 && length < sizeof(observed) && RCKernelPointer(proc, layout->kernel_va_bits) && RCRead(proc + layout->proc_name, observed, length + 1) &&
            memcmp(observed, wanted, length + 1) == 0;
 }
-static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* taskOut) {
+static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* taskOut, uint64_t* threadOut, uint64_t* troOut, uint32_t* ctidOut) {
     uint64_t procRO = 0, task = 0, thread = 0, tro = 0;
     uint64_t owner = 0, ownerProc = 0, ownerTask = 0, predecessor = 0;
     uint32_t ctid = 0;
@@ -130,6 +130,9 @@ static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* t
         ownerProc != proc || ownerTask != task || predecessor != task + RCTaskThreadsOffset || ctid == 0)
         return NO;
     *taskOut = task;
+    if (threadOut) *threadOut = thread;
+    if (troOut) *troOut = tro;
+    if (ctidOut) *ctidOut = ctid;
     return YES;
 }
 
@@ -202,7 +205,7 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.thread_mach_exc_code = layout.thread_mach_exc_os_reason + 8;
     layout.thread_mach_exc_subcode = layout.thread_mach_exc_os_reason + 0x10;
     uint64_t selfProc = 0;
-    if (!RCResolveProc(&layout, getpid(), &selfProc) || !RCResolveTask(&layout, selfProc, &layout.self_task) || !RCResolveIPC(&layout) ||
+    if (!RCResolveProc(&layout, getpid(), &selfProc) || !RCResolveTask(&layout, selfProc, &layout.self_task, NULL, NULL, NULL) || !RCResolveIPC(&layout) ||
         (layout.kernel_va_bits == 42 && !RCResolveSharedCacheSlide(&layout))) {
         memset(&gLayout, 0, sizeof(gLayout));
         gLayoutReady = NO;
@@ -221,8 +224,8 @@ BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc) {
     return gLayoutReady && pid > 0 && proc && RCResolveProc(&gLayout, pid, proc);
 }
 
-BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task) {
-    return gLayoutReady && RCResolveTask(&gLayout, proc, task);
+BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task, uint64_t* thread, uint64_t* threadRO, uint32_t* ctid) {
+    return gLayoutReady && RCResolveTask(&gLayout, proc, task, thread, threadRO, ctid);
 }
 
 BOOL RCDemoResolvePortKobject(uint64_t task, mach_port_t port, uint64_t* object) {

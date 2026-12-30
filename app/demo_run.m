@@ -10,15 +10,6 @@ static void DemoLog(NSString* line) {
     NSLog(@"[Demo] %@", line);
 }
 
-static BOOL RunRemoteCall(void) {
-    NSError* error = nil;
-    BOOL passed = krw_duo_remote_call(^(NSString* line) {
-      DemoLog(line);
-    }, &error);
-    if (!passed) DemoLog([NSString stringWithFormat:@"RemoteCall failed: %@", error.localizedDescription ?: @"unknown error"]);
-    return passed;
-}
-
 void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
     void (^finish)(BOOL) = [completion copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -49,15 +40,9 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
           finish(NO);
           return;
       }
-      pid_t springBoardPID = RCDemoPIDForName("SpringBoard");
-      if (springBoardPID <= 1) {
-          DemoLog(@"SpringBoard process lookup failed");
-          krw_deinit();
-          finish(NO);
-          return;
-      }
-      DemoLog([NSString stringWithFormat:@"SpringBoard pid=%d", springBoardPID]);
-      BOOL passed = RunRemoteCall();
+      NSError* remoteError = nil;
+      BOOL passed = krw_duo_remote_call(^(NSString* line) { DemoLog(line); }, &remoteError);
+      if (!passed) DemoLog([NSString stringWithFormat:@"RemoteCall failed: %@", remoteError.localizedDescription ?: @"unknown error"]);
       // An unsafe backend still owns live kernel state. Keep it intact until reboot.
       if (krw_duo_worker_io_quarantined()) {
           DemoLog(@"RemoteCall retained unsafe kernel state; reboot required");

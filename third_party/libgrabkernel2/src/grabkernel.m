@@ -74,6 +74,28 @@ static BOOL Read64(const uint8_t** cursor, const uint8_t* end, uint64_t* value) 
     return YES;
 }
 
+static NSData* Request(NSURLSession* session, NSURLRequest* request, NSTimeInterval timeout, NSHTTPURLResponse** response, NSError** error) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block NSData* data;
+    __block NSHTTPURLResponse* http;
+    __block NSError* failure;
+    NSURLSessionDataTask* task = [session dataTaskWithRequest:request
+                                           completionHandler:^(NSData* body, NSURLResponse* reply, NSError* requestError) {
+                                             data = body;
+                                             http = [reply isKindOfClass:NSHTTPURLResponse.class] ? (id)reply : nil;
+                                             failure = requestError;
+                                             dispatch_semaphore_signal(done);
+                                           }];
+    [task resume];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) {
+        [task cancel];
+        failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+    }
+    if (response) *response = http;
+    if (error) *error = failure;
+    return failure ? nil : data;
+}
+
 @interface RemoteZip : NSObject
 @property(nonatomic, strong) NSURL* url;
 @property(nonatomic, strong) NSURLSession* session;
@@ -86,28 +108,6 @@ static BOOL Read64(const uint8_t** cursor, const uint8_t* end, uint64_t* value) 
 
 @implementation RemoteZip
 
-- (NSData*)request:(NSURLRequest*)request response:(NSHTTPURLResponse**)response error:(NSError**)error {
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    __block NSData* data;
-    __block NSHTTPURLResponse* http;
-    __block NSError* failure;
-    NSURLSessionDataTask* task = [self.session dataTaskWithRequest:request
-                                                 completionHandler:^(NSData* body, NSURLResponse* reply, NSError* requestError) {
-                                                   data = body;
-                                                   http = [reply isKindOfClass:NSHTTPURLResponse.class] ? (id)reply : nil;
-                                                   failure = requestError;
-                                                   dispatch_semaphore_signal(done);
-                                                 }];
-    [task resume];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 185 * NSEC_PER_SEC))) {
-        [task cancel];
-        failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
-    }
-    if (response) *response = http;
-    if (error) *error = failure;
-    return failure ? nil : data;
-}
-
 - (NSData*)rangeAt:(uint64_t)offset size:(uint64_t)size error:(NSError**)error {
     uint64_t end = 0;
     if (size > NSUIntegerMax || !Add(offset, size, &end) || end > self.size) {
@@ -118,7 +118,7 @@ static BOOL Read64(const uint8_t** cursor, const uint8_t* end, uint64_t* value) 
     NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:self.url];
     [request setValue:[NSString stringWithFormat:@"bytes=%llu-%llu", offset, end - 1] forHTTPHeaderField:@"Range"];
     NSHTTPURLResponse* response = nil;
-    NSData* data = [self request:request response:&response error:error];
+    NSData* data = Request(self.session, request, 185, &response, error);
     if (!data || response.statusCode != 206 || data.length != size) {
         if (data) ZipError(error, @"server returned an invalid ZIP range");
         return nil;
@@ -136,7 +136,7 @@ static BOOL Read64(const uint8_t** cursor, const uint8_t* end, uint64_t* value) 
     NSMutableURLRequest* head = [NSMutableURLRequest requestWithURL:url];
     head.HTTPMethod = @"HEAD";
     NSHTTPURLResponse* response = nil;
-    if (![self request:head response:&response error:error] || response.statusCode / 100 != 2 || response.expectedContentLength <= 0) {
+    if (!Request(self.session, head, 185, &response, error) || response.statusCode / 100 != 2 || response.expectedContentLength <= 0) {
         if (error && !*error) ZipError(error, @"remote ZIP size is unavailable");
         return nil;
     }
@@ -287,23 +287,13 @@ static NSData* Fetch(NSURL* url, NSError** error) {
     NSURLSessionConfiguration* configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.timeoutIntervalForResource = 90;
     NSURLSession* session = [NSURLSession sessionWithConfiguration:configuration];
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    __block NSData* result;
-    __block NSError* failure;
-    NSURLSessionDataTask* task = [session dataTaskWithURL:url
-                                        completionHandler:^(NSData* data, NSURLResponse* response, NSError* requestError) {
-                                          NSHTTPURLResponse* http = [response isKindOfClass:NSHTTPURLResponse.class] ? (id)response : nil;
-                                          failure = requestError ?: (http.statusCode / 100 == 2 ? nil : [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadServerResponse userInfo:nil]);
-                                          result = failure ? nil : data;
-                                          dispatch_semaphore_signal(done);
-                                        }];
-    [task resume];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 95 * NSEC_PER_SEC))) {
-        [task cancel];
-        failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+    NSHTTPURLResponse* response = nil;
+    NSData* result = Request(session, [NSURLRequest requestWithURL:url], 95, &response, error);
+    if (result && response.statusCode / 100 != 2) {
+        if (error) *error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadServerResponse userInfo:nil];
+        result = nil;
     }
     [session finishTasksAndInvalidate];
-    if (error) *error = failure;
     return result;
 }
 

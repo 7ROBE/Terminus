@@ -65,15 +65,7 @@ static NSData* KRWCloneMLIR(NSString* architecture, BOOL legacyMPSDialect) {
 }
 
 static NSString* KRWModelOperationName(KRWModelOperation operation) {
-    switch (operation) {
-        case KRWModelOperationZero:
-            return @"zero";
-        case KRWModelOperationMaximum:
-            return @"max";
-        case KRWModelOperationExactWrite:
-            return @"exact";
-    }
-    return nil;
+    return operation == KRWModelOperationZero ? @"zero" : operation == KRWModelOperationMaximum ? @"max" : operation == KRWModelOperationExactWrite ? @"exact" : nil;
 }
 
 @interface KRWModelUnloadTicket : NSObject
@@ -94,10 +86,6 @@ static NSString* KRWModelOperationName(KRWModelOperation operation) {
 @implementation KRWModelLoadResult
 @end
 
-static NSString* KRWErrorChain(NSError* error) {
-    return error ? [NSString stringWithFormat:@"%@:%ld %@", error.domain, (long)error.code, error.localizedDescription] : @"none";
-}
-
 static BOOL KRWIsTransientResourceError(NSError* error) {
     for (unsigned depth = 0; error && depth < 4; ++depth) {
         NSError* cursor = error;
@@ -117,6 +105,11 @@ static void KRWRemoveHeldObject(NSMutableArray* objects, id object) {
 
 static NSError* KRWTransportError(NSInteger code, NSString* description) {
     return [NSError errorWithDomain:KRWTransportErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : description ?: @"ANE transport error"}];
+}
+
+static BOOL KRWTransportFail(NSError** output, NSError* error) {
+    if (output) *output = error;
+    return NO;
 }
 
 static id KRWSafeValue(id object, NSString* key) {
@@ -245,20 +238,14 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
 - (BOOL)startForTarget:(const KRWTarget*)target error:(NSError**)error {
     @synchronized(self) {
         if (_started) return YES;
-        if (!target) {
-            if (error) *error = KRWTransportError(1, @"missing derived target");
-            return NO;
-        }
+        if (!target) return KRWTransportFail(error, KRWTransportError(1, @"missing derived target"));
         if (!_framework) {
             _framework = dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW | RTLD_LOCAL);
         }
         Class clientClass = NSClassFromString(@"_ANEClient");
         Class qosClass = NSClassFromString(@"_ANEQoSMapper");
         _modelClass = NSClassFromString(@"_ANEModel");
-        if (!_framework || !clientClass || !qosClass || !_modelClass) {
-            if (error) *error = KRWTransportError(1, @"private ANE framework/classes unavailable");
-            return NO;
-        }
+        if (!_framework || !clientClass || !qosClass || !_modelClass) return KRWTransportFail(error, KRWTransportError(1, @"private ANE framework/classes unavailable"));
         SEL qosSelector = NSSelectorFromString(@"aneDefaultTaskQoS");
         SEL sharedSelector = NSSelectorFromString(@"sharedConnection");
         _modelSelector = NSSelectorFromString(@"modelAtURL:key:");
@@ -267,16 +254,12 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
         _handleSelector = NSSelectorFromString(@"programHandle");
         _inputsSelector = NSSelectorFromString(@"numInputs");
         _outputsSelector = NSSelectorFromString(@"numOutputs");
-        if (![(id)qosClass respondsToSelector:qosSelector] || ![(id)clientClass respondsToSelector:sharedSelector] || ![(id)_modelClass respondsToSelector:_modelSelector]) {
-            if (error) *error = KRWTransportError(2, @"private ANE selectors unavailable");
-            return NO;
-        }
+        if (![(id)qosClass respondsToSelector:qosSelector] || ![(id)clientClass respondsToSelector:sharedSelector] || ![(id)_modelClass respondsToSelector:_modelSelector])
+            return KRWTransportFail(error, KRWTransportError(2, @"private ANE selectors unavailable"));
         _qos = ((unsigned int (*)(id, SEL))objc_msgSend)((id)qosClass, qosSelector);
         _client = ((id (*)(id, SEL))objc_msgSend)((id)clientClass, sharedSelector);
-        if (!_client || _qos != 0x15U || ![_client respondsToSelector:_loadSelector] || ![_client respondsToSelector:_unloadSelector]) {
-            if (error) *error = KRWTransportError(3, [NSString stringWithFormat:@"ANE client/qos mismatch (%u)", _qos]);
-            return NO;
-        }
+        if (!_client || _qos != 0x15U || ![_client respondsToSelector:_loadSelector] || ![_client respondsToSelector:_unloadSelector])
+            return KRWTransportFail(error, KRWTransportError(3, [NSString stringWithFormat:@"ANE client/qos mismatch (%u)", _qos]));
         _useCloneTransport = target->cloneArchitecture != NULL;
         _cloneArchitecture = _useCloneTransport ? @(target->cloneArchitecture) : nil;
         _cloneMLIR = _useCloneTransport ? KRWCloneMLIR(_cloneArchitecture, NO) : nil;
@@ -287,10 +270,8 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             SEL compileSelector = NSSelectorFromString(@"compileModel:options:qos:error:");
             SEL connectionSelector = NSSelectorFromString(@"connectionForLoadingModel:options:");
             if (![(id)_modelClass respondsToSelector:modelWithConstants] || ![_client respondsToSelector:compileSelector] || ![_client respondsToSelector:connectionSelector] || !_cloneMLIR ||
-                !_legacyCloneMLIR) {
-                if (error) *error = KRWTransportError(20, @"ANE compiler-clone transport unavailable");
-                return NO;
-            }
+                !_legacyCloneMLIR)
+                return KRWTransportFail(error, KRWTransportError(20, @"ANE compiler-clone transport unavailable"));
         }
         NSURL* support = [[[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
         _modelDirectory = [support URLByAppendingPathComponent:@"krw-models" isDirectory:YES];
@@ -333,7 +314,7 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
                     KRWRemoveHeldObject(_heldObjects, ticket.data);
                     [[NSFileManager defaultManager] removeItemAtURL:ticket.url error:nil];
                 } else {
-                    failure = [NSString stringWithFormat:@"ANE unload left handle %llu (%@)", handleAfter, KRWErrorChain(unloadError)];
+                    failure = [NSString stringWithFormat:@"ANE unload left handle %llu (%@)", handleAfter, unloadError.localizedDescription ?: @"unknown"];
                 }
             }
         } @catch (NSException* exception) {
@@ -377,15 +358,10 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
 }
 
 - (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
-    if (!(timeout > 0)) {
-        if (error) *error = KRWTransportError(7, @"ANE unload drain timeout must be positive");
-        return NO;
-    }
+    if (!(timeout > 0)) return KRWTransportFail(error, KRWTransportError(7, @"ANE unload drain timeout must be positive"));
     if (!_started) return YES;
-    if (dispatch_group_wait(_unloadGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) {
-        if (error) *error = KRWTransportError(8, @"ANE unload drain timed out");
-        return NO;
-    }
+    if (dispatch_group_wait(_unloadGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC))))
+        return KRWTransportFail(error, KRWTransportError(8, @"ANE unload drain timed out"));
     NSUInteger failures = 0;
     NSString* lastFailure = nil;
     @synchronized(self) {
@@ -401,14 +377,9 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
 }
 
 - (BOOL)waitForLoadCapacityWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
-    if (!_started || !_loadSlots || !(timeout > 0)) {
-        if (error) *error = KRWTransportError(10, @"ANE load admission is unavailable");
-        return NO;
-    }
-    if (dispatch_semaphore_wait(_loadSlots, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) {
-        if (error) *error = KRWTransportError(11, @"ANE load admission timed out");
-        return NO;
-    }
+    if (!_started || !_loadSlots || !(timeout > 0)) return KRWTransportFail(error, KRWTransportError(10, @"ANE load admission is unavailable"));
+    if (dispatch_semaphore_wait(_loadSlots, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC))))
+        return KRWTransportFail(error, KRWTransportError(11, @"ANE load admission timed out"));
     NSUInteger failures = 0;
     NSString* lastFailure = nil;
     @synchronized(self) {
@@ -554,7 +525,6 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     result.loaded = loaded;
     result.exceptionRaised = caught != nil;
     result.loadError = loadError;
-    result.errorChain = caught ? caught.description : KRWErrorChain(loadError);
     result.programHandle = programHandle;
     result.numInputs = numInputs;
     result.numOutputs = numOutputs;
@@ -649,7 +619,6 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             result.loaded = loaded;
             result.exceptionRaised = caught != nil;
             result.loadError = loadError;
-            result.errorChain = caught ? caught.description : KRWErrorChain(loadError);
             if (!caught) {
                 result.programHandle = ((uint64_t (*)(id, SEL))objc_msgSend)(model, _handleSelector);
                 if ([model respondsToSelector:_inputsSelector]) {
