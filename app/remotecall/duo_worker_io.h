@@ -13,7 +13,6 @@ typedef struct {
     uint64_t triggerValue;
     uint64_t restoreAddress[2];
     uint64_t restoreValue[2];
-    uint64_t reserved[2];
 } RCDuoTROPostWakePlan;
 
 typedef struct {
@@ -24,9 +23,6 @@ typedef struct {
     uint64_t masks;
     uint64_t dummyMutex;
     uint32_t ownerCtid;
-    uint32_t reserved;
-    uint32_t behavior;
-    uint32_t flavor;
     RCDuoTROPostWakePlan postWake;
 } RCDuoTROPlan;
 

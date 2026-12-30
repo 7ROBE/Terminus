@@ -68,6 +68,7 @@ typedef struct {
     BOOL _zeroMapLayoutReady;
     BOOL _maximumWriteLayoutReady;
     BOOL _exactWriteLayoutReady;
+    KRWKernelLayout _layout;
     KRWTarget _target;
     BOOL _exactScratchReady;
     BOOL _zeroRedirectScratchReady;

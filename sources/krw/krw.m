@@ -34,10 +34,10 @@ static NSString* SysctlString(const char* name) {
     return [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
 }
 
-static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t base) {
-    if (!target) return NO;
+static BOOL ValidSlideFields(const KRWKernelLayout* layout, uint64_t slide, uint64_t base) {
+    if (!layout) return NO;
     uint64_t expectedBase = 0;
-    return !__builtin_add_overflow(target->staticKernelBase, slide, &expectedBase) && slide && slide < 0x100000000ULL && !(slide & 0x3fff) && base == expectedBase;
+    return !__builtin_add_overflow(layout->staticKernelBase, slide, &expectedBase) && slide && slide < 0x100000000ULL && !(slide & 0x3fff) && base == expectedBase;
 }
 
 @interface KRWContext ()
@@ -70,7 +70,7 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
     uint64_t scratchEnd = 0;
     uint64_t reservedEnd = 0;
     if (_target.hwxCPUSubtype == 0 || self.scratchAddress == 0 || __builtin_add_overflow(self.scratchAddress, KRWReversibleScratchOffset, &base) ||
-        __builtin_add_overflow(self.scratchAddress, _target.scratchSize, &scratchEnd) || __builtin_add_overflow(base, KRWReversibleScratchSpan, &reservedEnd) || reservedEnd > scratchEnd ||
+        __builtin_add_overflow(self.scratchAddress, _layout.scratchSize, &scratchEnd) || __builtin_add_overflow(base, KRWReversibleScratchSpan, &reservedEnd) || reservedEnd > scratchEnd ||
         KRWReversibleScratchOffset + KRWReversibleScratchSpan > KRWExactBindSentinelVectorOffset) {
         return 0;
     }
@@ -217,10 +217,11 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
     uint64_t slide = result.slide;
     uint64_t base = result.runtimeKernelBase;
     NSString* targetError = nil;
-    if (!KRWTargetConfigure(&result.kernelLayout, hwxCPUSubtype, &_target, &targetError)) {
+    _layout = result.kernelLayout;
+    if (!KRWTargetConfigure(&_layout, hwxCPUSubtype, &_target, &targetError)) {
         return [self fail:[NSString stringWithFormat:@"kernelcache target derivation failed: %@", targetError ?: @"unknown derived target failure"] code:13 error:error];
     }
-    if (result.staticKernelBase != _target.staticKernelBase || !ValidSlideFields(&_target, slide, base)) {
+    if (result.staticKernelBase != _layout.staticKernelBase || !ValidSlideFields(&_layout, slide, base)) {
         return [self fail:@"KASLR fields disagree with the derived target" code:13 error:error];
     }
     self.slide = slide;
@@ -229,7 +230,7 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
     [self emit:[NSString stringWithFormat:@"KRW target derived: ANE subtype %u (%@/%@)", hwxCPUSubtype, machine, build]];
     if (![self loadTemplates:error]) return NO;
     uint64_t scratch = 0;
-    if (__builtin_add_overflow(_target.scratchBase, slide, &scratch) || !KRWIsCanonicalKernelAddress(scratch) || _target.scratchSize < 0x3000) {
+    if (__builtin_add_overflow(_layout.scratchBase, slide, &scratch) || !KRWIsCanonicalKernelAddress(scratch) || _layout.scratchSize < 0x3000) {
         return [self fail:@"scratch address overflow" code:14 error:error];
     }
     NSError* transportError = nil;

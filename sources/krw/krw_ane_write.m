@@ -87,7 +87,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t vector = base + kZeroRedirectVectorOffset;
     const uint64_t descriptor = base + kZeroRedirectDescriptorOffset;
     uint64_t scratchEnd = 0;
-    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _target.scratchSize, &scratchEnd) || _target.scratchSize < 0x2710 || descriptor + 0x78 > scratchEnd) {
+    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _layout.scratchSize, &scratchEnd) || _layout.scratchSize < 0x2710 || descriptor + 0x78 > scratchEnd) {
         return [self fail:@"zero redirect exceeds its scratch contract" code:23 error:error];
     }
     typedef struct {
@@ -227,8 +227,8 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t base = self.scratchAddress;
     uint64_t scratchEnd = 0;
     uint64_t traceCounter = 0;
-    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _target.scratchSize, &scratchEnd) || _target.scratchSize < kExactScratchEndOffset ||
-        __builtin_add_overflow(_target.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter)) {
+    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _layout.scratchSize, &scratchEnd) || _layout.scratchSize < kExactScratchEndOffset ||
+        __builtin_add_overflow(_layout.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter)) {
         return [self fail:@"exact-write graph exceeds pinned writable scratch" code:28 error:error];
     }
     const uint64_t context = base + kExactFakeContextOffset;
@@ -398,7 +398,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t logVector = base + kExactLogVectorOffset;
     const uint64_t logBuffer = base + kExactLogBufferOffset;
     uint64_t traceCounter = 0;
-    if (__builtin_add_overflow(_target.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter) ||
+    if (__builtin_add_overflow(_layout.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter) ||
         (!h12DirectZero && ![self zero64AtAddress:traceCounter error:error])) {
         _exactScratchReady = NO;
         return NO;

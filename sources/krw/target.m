@@ -156,30 +156,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     // caller procedure at plane 165. Other two-map callers use plane 163.
     configured.exactCallerProcedureLowPlane = configured.zeroMapCount == 2 && !(hwxCPUSubtype == 5 && legacyGeometry) ? 163 : 165;
     KRWUseTemplates(&configured, plan->zeroTemplate);
-    configured.staticKernelBase = layout->staticKernelBase;
-    configured.traceRingCounter = layout->traceRingCounter;
-    configured.scratchBase = layout->scratchBase;
-    configured.scratchSize = layout->scratchSize;
-    configured.socketPIDHashDescriptor = layout->socketPIDHashDescriptor;
-    configured.socketApertureCountPointer = layout->socketApertureCountPointer;
-    configured.socketApertureTablePointer = layout->socketApertureTablePointer;
-    configured.socketDebug = layout->socketDebug;
-    configured.remoteCallTROLockReturn = layout->remoteCallTROLockReturn;
-    configured.remoteCallTROSpillFromFP = layout->remoteCallTROSpillFromFP;
-    configured.remoteCallThreadMutexOffset = layout->remoteCallThreadMutexOffset;
-    configured.remoteCallThreadCtidOffset = layout->remoteCallThreadCtidOffset;
-    configured.remoteCallThreadASTOffset = layout->remoteCallThreadASTOffset;
-    configured.remoteCallTaskExcGuardOffset = layout->remoteCallTaskExcGuardOffset;
-    configured.remoteCallTaskSharedRegionSlideOffset = layout->remoteCallTaskSharedRegionSlideOffset;
-    configured.remoteCallExceptionActionSize = layout->remoteCallExceptionActionSize;
-    configured.bulkReadControlBase = layout->bulkReadControlBase;
-    configured.bulkReadDataBase = layout->bulkReadDataBase;
-    configured.bulkReadFlavor = 3;
-    configured.bulkReadCount = 4;
-    configured.bulkReadAckControlBase = layout->bulkReadAckControlBase;
-    configured.bulkReadAckDataBase = layout->bulkReadAckDataBase;
-    configured.bulkReadAckFlavor = 5;
-    configured.bulkReadAckCount = 12;
     *target = configured;
     return YES;
 }

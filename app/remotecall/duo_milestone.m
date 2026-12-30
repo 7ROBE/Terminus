@@ -455,8 +455,6 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
         .masks = masks,
         .dummyMutex = dummyThread + o->thread_mutex_lck_mtx_data,
         .ownerCtid = ownerCtid,
-        .behavior = EXCEPTION_STATE | MACH_EXCEPTION_CODES,
-        .flavor = ARM_THREAD_STATE64,
     };
     if (postWake) plan.postWake = *postWake;
     if (!RCDuoWorkerIOTROBegin(&gRCDuoWorkerIO, &plan, error)) goto cleanup;

@@ -3,43 +3,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// One runtime target descriptor. All addresses are unslid kernel virtual byte
-// addresses copied from KRWKernelLayout. All sizes and scratch offsets are
-// bytes. Plane values are ANE tensor-plane indices, and map counts count model
-// records. Bulk flavors select host_statistics64 data, and bulk counts count
-// 32-bit words. The live ANE CPU subtype and the carrier geometry derived from
-// the kernelcache select the sealed model resources. No machine or build row
-// contributes a value.
+// The live ANE subtype and kernel geometry select one sealed carrier plan.
 typedef struct {
     // A composed exact write clears one 8-byte target before the max store.
     // The caller must keep that target quiescent between both model loads.
     BOOL transientZeroWrite;
     // Some confirmed carriers return a live program after their mapped store.
     BOOL acceptsCompletedLoad;
-    uint64_t staticKernelBase;
-    uint64_t traceRingCounter;
-    uint64_t scratchBase;
-    uint64_t scratchSize;
-    uint64_t socketPIDHashDescriptor;
-    uint64_t socketApertureCountPointer;
-    uint64_t socketApertureTablePointer;
-    uint64_t socketDebug;
-    uint64_t remoteCallTROLockReturn;
-    uint32_t remoteCallTROSpillFromFP;
-    uint32_t remoteCallThreadMutexOffset;
-    uint32_t remoteCallThreadCtidOffset;
-    uint32_t remoteCallThreadASTOffset;
-    uint32_t remoteCallTaskExcGuardOffset;
-    uint32_t remoteCallTaskSharedRegionSlideOffset;
-    uint32_t remoteCallExceptionActionSize;
-    uint64_t bulkReadControlBase;
-    uint64_t bulkReadDataBase;
-    int32_t bulkReadFlavor;
-    uint32_t bulkReadCount;
-    uint64_t bulkReadAckControlBase;
-    uint64_t bulkReadAckDataBase;
-    int32_t bulkReadAckFlavor;
-    uint32_t bulkReadAckCount;
     uint32_t hwxCPUSubtype;
     uint32_t writeLowPlane;
     uint32_t writeHighPlane;
