@@ -79,7 +79,6 @@ static int kc_try(const char* path) {
     unsigned char* raw = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (raw == MAP_FAILED) return -1;
-
     /* IMG4 wrapper around an LZFSE payload; world readable. */
     size_t off = 0;
     uint32_t magic = 0;
@@ -109,7 +108,6 @@ static int kc_try(const char* path) {
         kc = kc_map = raw;
         kc_len = kc_map_len = (size_t)st.st_size;
     }
-
     if (kc_len < sizeof(struct mach_header_64)) {
         kc_release();
         return -1;
@@ -204,7 +202,6 @@ static int ra_build(void) {
         ra_off = NULL;
         return -1;
     }
-
     const unsigned char* base = kc + te_fileoff;
     size_t k = 0;
     for (size_t i = 0; i < n; i++) {
@@ -489,7 +486,6 @@ static void scan_page(const unsigned char* pg) {
         }
     }
     if (best_len < 3) return;
-
     g_chainpages++;
     uint64_t v = w[best_off / 8];
     uint64_t base = v & ~(uint64_t)(KPAGE - 1);
@@ -554,7 +550,6 @@ static int kslide_run(const char* kernelcachePath, const char* writableDirectory
                 KPAGE, sysctl_u32("hw.pagesize"), sysctl_u32("kern.stack_size"));
         return 2;
     }
-
     char machine[32] = "?", build[32] = "?";
     size_t l = sizeof build;
     sysctlbyname("kern.osversion", build, &l, NULL, 0);
@@ -591,7 +586,6 @@ static int kslide_run(const char* kernelcachePath, const char* writableDirectory
         g_trigger_unavailable = 1;
         return rc;
     }
-
     double t0 = now();
     pthread_t h;
     if (pthread_create(&h, NULL, harvest, NULL)) {
@@ -607,7 +601,6 @@ static int kslide_run(const char* kernelcachePath, const char* writableDirectory
     int park_n = PARK;
     kstack_park(park_n);
     squeeze();
-
     double elapsed = 0;
     uint32_t best = 0, v1 = 0, v2 = 0;
     int fired = 0;
@@ -685,7 +678,6 @@ KSLideStatus kslide_resolve(const char* kernelcachePath, const char* writableDir
     g_trigger_unavailable = 0;
     kslide_kc_unusable = 0;
     snprintf(g_reason, sizeof g_reason, "%s", "resolver did not complete");
-
     if (!kernelcachePath || !*kernelcachePath || !writableDirectory || !*writableDirectory || !result) {
         snprintf(g_reason, sizeof g_reason, "%s", "invalid resolver arguments");
         return KSLideStatusError;

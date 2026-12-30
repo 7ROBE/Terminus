@@ -85,7 +85,6 @@ static uint64_t RCDecodeSMRPointer(uint64_t raw, uint32_t bits) {
         }
         return KRWCanonicalPointer(value, bits);
     }
-
     const uint64_t mask = (UINT64_C(1) << 42) - 1;
     const uint64_t sign = UINT64_C(1) << 41;
     uint64_t value = raw & mask;
@@ -108,7 +107,6 @@ static BOOL RCResolveProc(const RCDemoLayout* layout, pid_t wanted, uint64_t* pr
     uint64_t table = KRWPointerForAccess(descriptor, layout->kernel_va_bits);
     if (shift < 32 || mask < 7 || mask > UINT16_MAX || (mask & (mask + 1)) || !RCKernelPointer(table, layout->kernel_va_bits)) return NO;
     uint64_t index = KRWPIDHash((uint32_t)wanted) & mask;
-
     uint64_t rawLink = 0;
     if (!RCRead(table + index * sizeof(uint64_t), &rawLink, sizeof(rawLink))) return NO;
     for (unsigned chain = 0; chain < 24 && rawLink; ++chain) {
@@ -286,7 +284,6 @@ pid_t RCDemoPIDForName(const char* name) {
             }
         }
     }
-
     // SpringBoard normally has a low PID after boot. If libproc omitted it,
     // probe only this bounded range through the exact PID hash.
     if (gLayoutReady) {

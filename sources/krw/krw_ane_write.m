@@ -82,7 +82,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
 
 - (BOOL)prepareZeroRedirectScratchWithError:(NSError**)error {
     if (_target.zeroMapCount != 2 || _zeroRedirectScratchReady) return YES;
-
     const uint64_t base = self.scratchAddress;
     const uint64_t procedure = base + kZeroRedirectProcedureOffset;
     const uint64_t vector = base + kZeroRedirectVectorOffset;
@@ -91,7 +90,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _target.scratchSize, &scratchEnd) || _target.scratchSize < 0x2710 || descriptor + 0x78 > scratchEnd) {
         return [self fail:@"zero redirect exceeds its scratch contract" code:23 error:error];
     }
-
     typedef struct {
         uint64_t address;
         uint64_t value;
@@ -117,7 +115,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         }
     }
     if (!prepared) return NO;
-
     _zeroRedirectScratchReady = YES;
     return YES;
 }
@@ -234,7 +231,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         __builtin_add_overflow(_target.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter)) {
         return [self fail:@"exact-write graph exceeds pinned writable scratch" code:28 error:error];
     }
-
     const uint64_t context = base + kExactFakeContextOffset;
     const uint64_t stateVector = base + kExactStateVectorOffset;
     const uint64_t state = base + kExactStateOffset;
@@ -252,7 +248,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t logRecordCapacity = 1;
     const uint64_t logBufferEnd = logBuffer + logRecordCapacity * kExactLogRecordSize;
     const BOOL h12NaturalZero = UsesH12Carrier(&_target);
-
     typedef struct {
         uint64_t address;
         uint64_t value;
@@ -279,7 +274,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         EXACT_SCRATCH_WRITE(laneState, 1);
         EXACT_SCRATCH_WRITE(laneState + 8, 0);
     }
-
     EXACT_SCRATCH_WRITE(procedure, 0);
     EXACT_SCRATCH_WRITE(procedure + 0x40, logVector);
     EXACT_SCRATCH_WRITE(procedure + 0x50, triples);
@@ -299,7 +293,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     EXACT_SCRATCH_WRITE(procedure + 0x148, 0);
     EXACT_SCRATCH_WRITE(procedure + 0x150, 0);
     EXACT_SCRATCH_WRITE(procedure + 0x1f0, 0);
-
     EXACT_SCRATCH_WRITE(descriptorVector, descriptor);
     // Resource kind 2 selects helper type 9.
     EXACT_SCRATCH_WRITE(descriptor + 0x30, 2ULL << 16);
@@ -343,7 +336,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     EXACT_SCRATCH_WRITE(bindMetadata + 0x50, 0);
     EXACT_SCRATCH_WRITE(context + 0x28, 0x40000);
 #undef EXACT_SCRATCH_WRITE
-
     NSCAssert(count <= sizeof(writes) / sizeof(writes[0]), @"exact scratch write table overflow");
     NSCAssert(kExactStateVectorOffset + (kExactStateCount + 1) * sizeof(uint64_t) <= kExactStateVectorEndOffset && kExactStateRecordCount == kExactStateCount && kExactStateOffset >= 0x700 &&
                   kExactStateOffset + kExactStateRecordCount * kExactStateStride <= KRWScratchChildAOffset,
@@ -393,13 +385,11 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         return YES;
     }
     if (!_exactScratchReady && ![self prepareExactWriteScratchWithError:error]) return NO;
-
     // [UINT64_MAX, UINT64_MAX+1) wraps, so use the max carrier directly.
     if (value == UINT64_MAX) {
         if (![self write64MaxAtAddress:address value:value error:error]) return NO;
         return YES;
     }
-
     const uint64_t base = self.scratchAddress;
     const uint64_t context = base + kExactFakeContextOffset;
     const uint64_t procedure = base + kExactFakeProcedureOffset;
@@ -413,7 +403,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         _exactScratchReady = NO;
         return NO;
     }
-
     struct {
         uint64_t address;
         uint64_t value;
@@ -449,7 +438,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     if (_target.zeroMapCount == 2) {
         usleep(1200 * 1000);
     }
-
     if (_exactWriteTemplate.length != _target.exactWriteTemplateSize || !_exactWriteLayoutReady) {
         _exactScratchReady = NO;
         return [self fail:@"write64_exact template scalar mismatch" code:29 error:error];
@@ -467,7 +455,6 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         _exactScratchReady = NO;
         return [self fail:@"write64_exact model patch failed" code:29 error:error];
     }
-
     KRWModelLoadResult* result = [_transport loadModelData:model operation:KRWModelOperationExactWrite error:error];
     if (!result || ![self expectedFailResult:result op:@"write64_exact" error:error]) {
         _exactScratchReady = NO;

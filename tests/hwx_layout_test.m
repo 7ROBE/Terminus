@@ -22,7 +22,6 @@ int main(void) {
             CHECK(KRWHWXSelectZeroLayout(zeroNames[i], pairs, &zero, &error));
             CHECK(zero.pairCount == pairs);
         }
-
         KRWHWXMaximumWriteLayout maximum = {0};
         KRWHWXExactWriteLayout exact = {0};
         KRWHWXSelectWriteLayouts(&maximum, &exact);

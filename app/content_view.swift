@@ -9,7 +9,6 @@ struct TerminusApp: App {
 struct ContentView: View {
     @State private var running = false
     @State private var status = "READY"
-
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -29,9 +28,7 @@ struct ContentView: View {
             else if automatic("--auto-run") { run(remoteCall: true) }
         }
     }
-
     private func automatic(_ argument: String) -> Bool { CommandLine.arguments.contains(argument) }
-
     private func runButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .font(.system(size: 14, weight: .semibold, design: .monospaced))
@@ -41,13 +38,11 @@ struct ContentView: View {
             .disabled(running)
             .opacity(running ? 0.55 : 1)
     }
-
     private func run(remoteCall: Bool) {
         guard !running else { return }
         running = true
         status = remoteCall ? "RUNNING REMOTECALL" : "STARTING KRW"
         UIApplication.shared.isIdleTimerDisabled = true
-
         DemoRun(remoteCall) { success in
             DispatchQueue.main.async {
                 running = false
@@ -56,7 +51,6 @@ struct ContentView: View {
                 let automaticRun = automatic("--auto-run") || automatic("--krw-only")
                 if !success { if automaticRun { exit(1) }; return }
                 if !remoteCall { if automatic("--krw-only") { exit(0) }; return }
-
                 // The overlay belongs to SpringBoard, so it remains after this app exits.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     UIApplication.shared.perform(NSSelectorFromString("suspend"))

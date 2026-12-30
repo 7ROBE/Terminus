@@ -40,7 +40,6 @@ typedef struct {
     uint64_t bulkReadAckDataBase;
     int32_t bulkReadAckFlavor;
     uint32_t bulkReadAckCount;
-
     uint32_t hwxCPUSubtype;
     uint32_t writeLowPlane;
     uint32_t writeHighPlane;
@@ -49,7 +48,6 @@ typedef struct {
     uint32_t exactCallerProcedureLowPlane;
     // Non-null selects the compiler-clone transport for this ANE architecture.
     const char* _Nullable cloneArchitecture;
-
     const char* writeTemplate;
     size_t writeTemplateSize;
     const char* writeTemplateSHA256;

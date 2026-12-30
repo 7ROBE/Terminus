@@ -32,10 +32,8 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
           finish(NO);
           return;
       }
-
       KRWInfo info = krw_info();
       DemoLog([NSString stringWithFormat:@"krw ready slide=%#llx base=%#llx", info.kernelSlide, info.kernelBase]);
-
       if (!remoteCall) {
           uint32_t magic = 0;
           BOOL passed = krw_kreadbuf(info.kernelBase, &magic, sizeof(magic)) == KRWStatusOK && magic == MH_MAGIC_64;
@@ -44,7 +42,6 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
           finish(passed);
           return;
       }
-
       NSString* error = nil;
       if (!RCDemoResolveTarget(&error)) {
           DemoLog([NSString stringWithFormat:@"RemoteCall layout resolution failed: %@", error ?: @"unknown error"]);
@@ -52,7 +49,6 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
           finish(NO);
           return;
       }
-
       pid_t springBoardPID = RCDemoPIDForName("SpringBoard");
       if (springBoardPID <= 1) {
           DemoLog(@"SpringBoard process lookup failed");
@@ -61,7 +57,6 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
           return;
       }
       DemoLog([NSString stringWithFormat:@"SpringBoard pid=%d", springBoardPID]);
-
       BOOL passed = RunRemoteCall();
       // An unsafe backend still owns live kernel state. Keep it intact until reboot.
       if (krw_duo_worker_io_quarantined()) {

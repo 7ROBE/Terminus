@@ -155,13 +155,11 @@ int krw_offsets_validate(const KRWKernelLayout* layout, char* reason, size_t rea
     if ((va42 && layout->remoteCallTaskSharedRegionSlideOffset != 0x640 && layout->remoteCallTaskSharedRegionSlideOffset != 0x644) || (!va42 && layout->remoteCallTaskSharedRegionSlideOffset != 0)) {
         return Fail(reason, reasonSize, "RemoteCall task offset is invalid");
     }
-
     const bool legacy = !layout->redirectGeometry && layout->writeLowPlane == 91 && layout->writeHighPlane == 92;
     const bool redirect = layout->redirectGeometry == 1 && layout->writeLowPlane == 93 && layout->writeHighPlane == 94;
     if (!legacy && !redirect) {
         return Fail(reason, reasonSize, "ANE geometry is invalid");
     }
-
     const struct {
         uint64_t address;
         uint64_t length;
@@ -195,7 +193,6 @@ int krw_offsets_find(const char* machine, const char* build, KRWKernelLayout* la
     if (!machine || !build || !layout) {
         return Fail(reason, reasonSize, "missing offset lookup input");
     }
-
     const KRWOffsetRow* row = NULL;
     for (size_t i = 0; i < sizeof(kOffsets) / sizeof(kOffsets[0]); ++i) {
         if (strcmp(machine, kOffsets[i].machine) == 0 && strcmp(build, kOffsets[i].build) == 0) {
@@ -204,7 +201,6 @@ int krw_offsets_find(const char* machine, const char* build, KRWKernelLayout* la
         }
     }
     if (!row) return Fail(reason, reasonSize, "unsupported machine/build");
-
     memset(layout, 0, sizeof(*layout));
     layout->staticKernelBase = row->vaBits == 42 ? UINT64_C(0xfffffe000700c000) : UINT64_C(0xfffffff00700c000);
     layout->imageSize = row->imageSize;

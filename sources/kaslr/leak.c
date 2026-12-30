@@ -33,9 +33,7 @@ int leak_setup(const char* writableDirectory) {
     uint32_t magic = 0x636d7066, type = 11; /* 'fpmc', LZFSE in the xattr */
     uint64_t usize = TerminusLeakSize;
     size_t slen;
-
     if (!writableDirectory || !*writableDirectory) return 2;
-
     /* [1] */
     for (unsigned i = 0; i < PLAIN; i++) plain[i] = (unsigned char)(0x80 + i % 26);
     slen = compression_encode_buffer(stream, sizeof stream, plain, PLAIN, NULL, COMPRESSION_LZFSE);
@@ -44,7 +42,6 @@ int leak_setup(const char* writableDirectory) {
         return 2;
     }
     slen -= CUT;
-
     /* [2] */
     memcpy(x, &magic, 4);
     memcpy(x + 4, &type, 4);
@@ -79,7 +76,6 @@ int leak_setup(const char* writableDirectory) {
 /* [3] */
 ssize_t leak_once(unsigned char* buf) {
     ssize_t got;
-
     if (map == MAP_FAILED) return -2;
     msync(map, TerminusLeakSize, MS_INVALIDATE);
     got = pread(fd, buf, TerminusLeakSize, 0);

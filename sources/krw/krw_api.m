@@ -21,7 +21,6 @@ static void KRWAPILog(NSString* message) {
 // order. A failed step retains the context for krw_deinit or the next krw_init.
 static BOOL KRWAPICleanupContext(NSString** details) {
     if (!gContext) return YES;
-
     NSError* bulkError = nil;
     if (![gContext endBulkReadSessionWithError:&bulkError]) {
         if (details) {
@@ -29,7 +28,6 @@ static BOOL KRWAPICleanupContext(NSString** details) {
         }
         return NO;
     }
-
     NSError* quiesceError = nil;
     if (![gContext quiesceTransportWithTimeout:KRWTransportQuiesceTimeout error:&quiesceError]) {
         if (details) {
@@ -37,7 +35,6 @@ static BOOL KRWAPICleanupContext(NSString** details) {
         }
         return NO;
     }
-
     NSError* teardownError = nil;
     if (![gContext teardownWithError:&teardownError]) {
         if (details) {
@@ -45,7 +42,6 @@ static BOOL KRWAPICleanupContext(NSString** details) {
         }
         return NO;
     }
-
     gContext.ready = NO;
     gContext = nil;
     return YES;
@@ -73,7 +69,6 @@ static int KRWAPIValidateBuffer(uint64_t address, const void* buffer, size_t siz
     if (!buffer) {
         return KRWAPISetError(KRWStatusInvalidArgument, [NSString stringWithFormat:@"%@ buffer is null", operation]);
     }
-
     uint64_t end = 0;
     if (!KRWIsCanonicalKernelAddress(address) || __builtin_add_overflow(address, (uint64_t)size - 1, &end) || !KRWIsCanonicalKernelAddress(end)) {
         return KRWAPISetError(KRWStatusOutOfRange, [NSString stringWithFormat:@"%@ range %@+0x%zx is not canonical kernel memory", operation, KRWHex64(address), size]);
@@ -95,7 +90,6 @@ int krw_init(krw_log_block_t logger) {
             }
         }
         gContext = [[KRWContext alloc] initWithLogger:gLogger];
-
         NSError* error = nil;
         if (![gContext initializeWithError:&error]) {
             return KRWAPIFailInitialization(KRWStatusPrimitiveFailed, error.localizedDescription ?: @"KRW initialization failed");
@@ -103,12 +97,10 @@ int krw_init(krw_log_block_t logger) {
         if (!gContext.ready) {
             return KRWAPIFailInitialization(KRWStatusNotReady, @"KRW initialization returned not-ready");
         }
-
         if (![gContext activatePrimitiveWithError:&error]) {
             NSString* message = error.localizedDescription ?: @"KRW primitive activation failed";
             return KRWAPIFailInitialization(KRWStatusPrimitiveFailed, message);
         }
-
         KRWAPIClearError();
         KRWAPILog([NSString stringWithFormat:@"KRW ready: slide=%@ base=%@", KRWHex64(gContext.slide), KRWHex64(gContext.runtimeKernelBase)]);
         return KRWStatusOK;
@@ -132,7 +124,6 @@ int krw_kreadbuf(uint64_t address, void* output, size_t size) {
     @synchronized(KRWContext.class) {
         int status = KRWAPIValidateBuffer(address, output, size, @"kreadbuf");
         if (status != KRWStatusOK || size == 0) return status;
-
         NSError* error = nil;
         if (![gContext readAtAddress:address output:output size:size error:&error]) {
             return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kreadbuf %@ failed: %@", KRWHex64(address), error.localizedDescription ?: @"unknown error"]);
@@ -146,7 +137,6 @@ int krw_kwrite64(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
         int status = KRWAPIValidateBuffer(address, &value, sizeof(value), @"kwrite64");
         if (status != KRWStatusOK || (address & 7)) return status != KRWStatusOK ? status : KRWAPISetError(KRWStatusInvalidArgument, @"kwrite64 address is not aligned");
-
         NSError* error = nil;
         if (![gContext writeAtAddress:address input:&value size:sizeof(value) error:&error]) {
             return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwrite64 %@ failed: %@", KRWHex64(address), error.localizedDescription ?: @"unknown error"]);

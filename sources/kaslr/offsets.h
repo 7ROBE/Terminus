@@ -7,13 +7,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
 typedef enum {
     KRWANEGenerationUnknown = 0,
     KRWANEGenerationH11 = 11,
     KRWANEGenerationH16 = 16,
 } KRWANEGeneration;
-
 /*
  * One exact kernel layout. Addresses are unslid kernel virtual byte
  * addresses. Sizes and offsets are bytes. The caller owns one copied object
@@ -50,12 +48,9 @@ typedef struct {
     uint32_t writeLowPlane;
     uint32_t writeHighPlane;
 } KRWKernelLayout;
-
 /* Selects an exact record. Unknown pairs fail before ANE starts. */
 int krw_offsets_find(const char* machine, const char* build, KRWKernelLayout* layout, char* reason, size_t reasonSize);
-
 int krw_offsets_validate(const KRWKernelLayout* layout, char* reason, size_t reasonSize);
-
 #ifdef __cplusplus
 }
 #endif

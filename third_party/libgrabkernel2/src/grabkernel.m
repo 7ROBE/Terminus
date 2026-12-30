@@ -133,7 +133,6 @@ static BOOL Read64(const uint8_t** cursor, const uint8_t* end, uint64_t* value) 
     configuration.timeoutIntervalForRequest = 60;
     configuration.timeoutIntervalForResource = 180;
     self.session = [NSURLSession sessionWithConfiguration:configuration];
-
     NSMutableURLRequest* head = [NSMutableURLRequest requestWithURL:url];
     head.HTTPMethod = @"HEAD";
     NSHTTPURLResponse* response = nil;
@@ -145,7 +144,6 @@ static BOOL Read64(const uint8_t** cursor, const uint8_t* end, uint64_t* value) 
     uint64_t tailSize = MIN(self.size, UINT64_C(65557));
     NSData* tail = [self rangeAt:self.size - tailSize size:tailSize error:error];
     if (!tail) return nil;
-
     ZipEnd end = {0};
     NSInteger endIndex = -1;
     for (NSInteger i = (NSInteger)tail.length - (NSInteger)sizeof(end); i >= 0; --i) {
@@ -159,7 +157,6 @@ static BOOL Read64(const uint8_t** cursor, const uint8_t* end, uint64_t* value) 
         ZipError(error, @"ZIP end record is invalid");
         return nil;
     }
-
     uint64_t count = end.records, directorySize = end.directorySize, directoryOffset = end.directoryOffset;
     if (endIndex >= (NSInteger)sizeof(Zip64Locator)) {
         Zip64Locator locator = {0};
@@ -334,7 +331,6 @@ bool grab_kernelcache_for(NSString* build, NSString* machine, NSString* board, N
     NSURL* firmware = FirmwareURL(build, machine, &error);
     RemoteZip* archive = firmware ? [[RemoteZip alloc] initWithURL:firmware error:&error] : nil;
     if (!archive) return Fail(error.localizedDescription ?: @"exact IPSW is unavailable");
-
     NSData* manifestData = [archive file:@"BuildManifest.plist" error:&error];
     NSDictionary* manifest = manifestData ? [NSPropertyListSerialization propertyListWithData:manifestData options:0 format:NULL error:&error] : nil;
     NSString* kernelPath = nil;

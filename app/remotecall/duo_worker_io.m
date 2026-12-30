@@ -230,7 +230,6 @@ static BOOL RCIOWorkerFindTROStackSignature(uint64_t savedState, uint64_t kernel
         if (next <= fp) break;
         fp = next;
     }
-
     if (!spill) {
         // Search only the helper's 16 KiB stack, using the profiled return and spill.
         uint64_t end = (savedState & ~UINT64_C(0x3fff)) + 0x4000;
@@ -258,7 +257,6 @@ static BOOL RCIOWorkerFindTROStackSignature(uint64_t savedState, uint64_t kernel
         free(bytes);
     }
     if (!spill) return NO;
-
     unsigned matches = 0;
     for (int32_t delta = -0x20; delta <= 0x20; delta += 8) {
         uint64_t candidate = 0;
@@ -321,7 +319,6 @@ static void* RCIOWorkerTROScript(void* rawState) {
         RCIOMarkDone(state);
         return NULL;
     }
-
     RCDuoTROResult result = {.phase = 1};
     // Wait for Start so the resumed helper has published its kernel stack.
     if (RCIOWaitForCommand(state, 30000) != RCIOCommandStart) {
@@ -334,7 +331,6 @@ static void* RCIOWorkerTROScript(void* rawState) {
         RCIOMarkDone(state);
         return NULL;
     }
-
     // All dependent kernel I/O originates on this worker.
     usleep(100000);
     uint64_t raw = 0, kstack = 0, savedSP = 0;
@@ -363,7 +359,6 @@ static void* RCIOWorkerTROScript(void* rawState) {
     status = krw_kwrite64(result.troSlot, plan.targetTro);
     if (status != KRWStatusOK) goto release_mutex;
     result.flags |= RCDuoTROResultRetargeted;
-
     /* The exact carrier already waits its hardware completion window.
      * Starting a new bulk-read model solely to verify this blocked stack slot
      * has wedged after a successful store. The
@@ -380,7 +375,6 @@ static void* RCIOWorkerTROScript(void* rawState) {
     if (status == KRWStatusOK) result.flags |= RCDuoTROResultQuiesced;
     success = (result.flags & (RCDuoTROResultRetargeted | RCDuoTROResultOwnerless | RCDuoTROResultQuiesced)) == (RCDuoTROResultRetargeted | RCDuoTROResultOwnerless | RCDuoTROResultQuiesced);
     goto complete;
-
     /* Recovery path for a failed stack signature or retarget store. */
 release_mutex:
     // On failure, release only a complete parked mutex state.
@@ -407,7 +401,6 @@ release_mutex:
     status = krw_transport_quiesce(180000);
     if (status == KRWStatusOK) result.flags |= RCDuoTROResultQuiesced;
     success = (result.flags & (RCDuoTROResultRetargeted | RCDuoTROResultOwnerless | RCDuoTROResultQuiesced)) == (RCDuoTROResultRetargeted | RCDuoTROResultOwnerless | RCDuoTROResultQuiesced);
-
 complete:;
     if (!success && failurePhase) result.phase = failurePhase;
     int finalStatus = success ? KRWStatusOK : KRWStatusPrimitiveFailed;
@@ -417,7 +410,6 @@ complete:;
         RCIOMarkDone(state);
         return NULL;
     }
-
     /* The target action is installed only after the controller wakes the
      * parked helper. Trigger sets the prevalidated AST word. A direct Restore
      * command skips that write and performs the same failure cleanup. */
@@ -433,7 +425,6 @@ complete:;
         RCIOMarkDone(state);
         return NULL;
     }
-
     result.phase = 8;
     result.flags &= ~RCDuoTROResultQuiesced;
     finalStatus = krw_kwrite64_exact_noreadback(plan.postWake.triggerAddress, plan.postWake.triggerValue);
@@ -443,7 +434,6 @@ complete:;
         if (finalStatus == KRWStatusOK) result.flags |= RCDuoTROResultQuiesced;
     }
     RCIOPublish(state, RCIOPhaseTriggerReady, finalStatus, &result);
-
     command = RCIOWaitForCommand(state, 120000);
     result.phase = 9;
     result.flags &= ~RCDuoTROResultQuiesced;

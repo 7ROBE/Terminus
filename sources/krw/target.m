@@ -121,7 +121,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     if (!layout || !target) {
         return KRWTargetFail(errorMessage, @"missing kernel layout or target output");
     }
-
     char validation[160] = {0};
     if (krw_offsets_validate(layout, validation, sizeof(validation)) != 0) {
         return KRWTargetFail(errorMessage, [NSString stringWithFormat:@"invalid derived kernel layout: %s", validation]);
@@ -129,13 +128,11 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     if (!KRWSubtypeMatchesInterface(hwxCPUSubtype, layout->aneGeneration)) {
         return KRWTargetFail(errorMessage, [NSString stringWithFormat:@"ANE subtype %u does not match interface generation %u", hwxCPUSubtype, layout->aneGeneration]);
     }
-
     const BOOL legacyGeometry = !layout->redirectGeometry && layout->writeLowPlane == 91;
     const BOOL redirectGeometry = layout->redirectGeometry == 1 && layout->writeLowPlane == 93;
     if (!legacyGeometry && !redirectGeometry) {
         return KRWTargetFail(errorMessage, @"the derived ANE carrier geometry has no supported model plan");
     }
-
     const KRWCarrierPlan* plan = NULL;
     for (NSUInteger i = 0; i < sizeof(kPlans) / sizeof(kPlans[0]); ++i) {
         if (kPlans[i].subtype == hwxCPUSubtype && kPlans[i].redirect == redirectGeometry) {
@@ -159,7 +156,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     // caller procedure at plane 165. Other two-map callers use plane 163.
     configured.exactCallerProcedureLowPlane = configured.zeroMapCount == 2 && !(hwxCPUSubtype == 5 && legacyGeometry) ? 163 : 165;
     KRWUseTemplates(&configured, plan->zeroTemplate);
-
     configured.staticKernelBase = layout->staticKernelBase;
     configured.traceRingCounter = layout->traceRingCounter;
     configured.scratchBase = layout->scratchBase;

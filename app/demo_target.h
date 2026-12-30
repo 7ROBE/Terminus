@@ -13,18 +13,15 @@ typedef struct {
     uint64_t tro_lock_return;
     int32_t tro_spill_from_fp;
     uint64_t self_task;
-
     uint32_t proc_pid;
     uint32_t proc_name;
     uint32_t proc_ro;
     uint32_t proc_pid_hash_link;
     uint32_t proc_ro_task;
-
     uint32_t task_threads;
     uint32_t task_itk_space;
     uint32_t task_exc_guard;
     uint32_t task_shared_region_slide;
-
     uint32_t thread_task_threads;
     uint32_t thread_t_tro;
     uint32_t thread_options;
@@ -36,14 +33,12 @@ typedef struct {
     uint32_t thread_mach_exc_code;
     uint32_t thread_mach_exc_subcode;
     uint32_t thread_ast;
-
     uint32_t thread_ro_owner;
     uint32_t thread_ro_proc;
     uint32_t thread_ro_task;
     uint32_t thread_ro_exc_actions;
     uint32_t exception_action_size;
     uint32_t arm_kernel_saved_state_sp;
-
     uint32_t ipc_space_table;
     uint32_t ipc_entry_object;
     uint32_t ipc_entry_size;

@@ -30,12 +30,10 @@ int main(void) {
         KRWKernelLayout layout = {0};
         assert(krw_offsets_find(profiles[i][0], profiles[i][1], &layout, NULL, 0) == 0);
     }
-
     Check("iPhone12,5", "24B156", UINT64_C(0xfffffff00700c000), KRWANEGenerationH11, 0, 0x430);
     Check("iPhone15,4", "24A446", UINT64_C(0xfffffff00700c000), KRWANEGenerationH11, 1, 0x438);
     Check("iPad17,1", "24B156", UINT64_C(0xfffffe000700c000), KRWANEGenerationH16, 0, 0x448);
     Check("iPhone19,2", "24A446", UINT64_C(0xfffffe000700c000), KRWANEGenerationH16, 1, 0x450);
-
     KRWKernelLayout unknown = {0};
     assert(krw_offsets_find("iPhone0,0", "0A0", &unknown, NULL, 0) != 0);
     puts("OFFSETS PASS");
