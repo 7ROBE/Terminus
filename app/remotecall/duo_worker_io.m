@@ -8,9 +8,9 @@
 #import <mach/arm/thread_status.h>
 #import <mach/exception_types.h>
 #import <pthread.h>
+#import <stdatomic.h>
 #import <stddef.h>
 #import <string.h>
-#import <time.h>
 #import <unistd.h>
 
 static NSString* const RCDuoWorkerIOErrorDomain = @"com.0xjohnny.krw.duo-worker-io";
@@ -39,13 +39,11 @@ typedef NS_ENUM(uint32_t, RCIOCommand) {
  * protects every phase, command, status, and result for that complete
  * lifetime. All timeout values below are milliseconds. */
 typedef struct {
-    pthread_mutex_t lock;
-    pthread_cond_t changed;
     pthread_t thread;
     BOOL threadCreated;
-    BOOL workerDone;
-    RCIOPhase phase;
-    RCIOCommand command;
+    _Atomic BOOL workerDone;
+    _Atomic RCIOPhase phase;
+    _Atomic RCIOCommand command;
     int status;
     RCDuoTROPlan plan;
     RCDuoTROResult result;
@@ -57,74 +55,43 @@ static NSError* RCIOError(NSInteger code, NSString* message) {
     return [NSError errorWithDomain:RCDuoWorkerIOErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : message}];
 }
 
-static struct timespec RCIODeadline(uint32_t timeoutMs) {
-    struct timespec deadline = {0};
-    clock_gettime(CLOCK_REALTIME, &deadline);
-    deadline.tv_sec += timeoutMs / 1000;
-    deadline.tv_nsec += (long)(timeoutMs % 1000) * 1000000L;
-    if (deadline.tv_nsec >= 1000000000L) {
-        deadline.tv_sec++;
-        deadline.tv_nsec -= 1000000000L;
-    }
-    return deadline;
-}
-
 static BOOL RCIOWaitForPhase(RCIOState* state, RCIOPhase phase, uint32_t timeoutMs) {
-    struct timespec deadline = RCIODeadline(timeoutMs);
-    pthread_mutex_lock(&state->lock);
-    while (state->phase < phase && !state->workerDone) {
-        if (pthread_cond_timedwait(&state->changed, &state->lock, &deadline) != 0) break;
+    for (uint32_t elapsed = 0; elapsed < timeoutMs; elapsed += 10) {
+        if (atomic_load_explicit(&state->phase, memory_order_acquire) >= phase || atomic_load_explicit(&state->workerDone, memory_order_acquire)) break;
+        usleep(10000);
     }
-    BOOL ready = state->phase >= phase;
-    pthread_mutex_unlock(&state->lock);
-    return ready;
+    return atomic_load_explicit(&state->phase, memory_order_acquire) >= phase;
 }
 
 static RCIOCommand RCIOWaitForCommand(RCIOState* state, uint32_t timeoutMs) {
-    struct timespec deadline = RCIODeadline(timeoutMs);
-    pthread_mutex_lock(&state->lock);
-    while (state->command == RCIOCommandNone && !state->workerDone) {
-        if (pthread_cond_timedwait(&state->changed, &state->lock, &deadline) != 0) break;
+    for (uint32_t elapsed = 0; elapsed < timeoutMs; elapsed += 10) {
+        if (atomic_load_explicit(&state->command, memory_order_acquire) != RCIOCommandNone || atomic_load_explicit(&state->workerDone, memory_order_acquire)) break;
+        usleep(10000);
     }
-    RCIOCommand command = state->command;
-    state->command = RCIOCommandNone;
-    pthread_mutex_unlock(&state->lock);
-    return command;
+    return atomic_exchange_explicit(&state->command, RCIOCommandNone, memory_order_acq_rel);
 }
 
 static BOOL RCIOSendCommand(RCIOState* state, RCIOPhase phase, RCIOCommand command) {
-    pthread_mutex_lock(&state->lock);
-    BOOL accepted = state->phase == phase && !state->workerDone && state->command == RCIOCommandNone;
-    if (accepted) {
-        state->command = command;
-        pthread_cond_broadcast(&state->changed);
-    }
-    pthread_mutex_unlock(&state->lock);
-    return accepted;
+    if (atomic_load_explicit(&state->phase, memory_order_acquire) != phase || atomic_load_explicit(&state->workerDone, memory_order_acquire)) return NO;
+    RCIOCommand expected = RCIOCommandNone;
+    return atomic_compare_exchange_strong_explicit(&state->command, &expected, command, memory_order_release, memory_order_relaxed);
 }
 
 static void RCIOPublish(RCIOState* state, RCIOPhase phase, int status, const RCDuoTROResult* result) {
-    pthread_mutex_lock(&state->lock);
-    state->phase = phase;
     state->status = status;
     if (result) state->result = *result;
-    pthread_cond_broadcast(&state->changed);
-    pthread_mutex_unlock(&state->lock);
+    atomic_store_explicit(&state->phase, phase, memory_order_release);
 }
 
 static void RCIOMarkDone(RCIOState* state) {
-    pthread_mutex_lock(&state->lock);
-    state->workerDone = YES;
-    pthread_cond_broadcast(&state->changed);
-    pthread_mutex_unlock(&state->lock);
+    atomic_store_explicit(&state->workerDone, YES, memory_order_release);
 }
 
 static void RCIOSnapshot(RCIOState* state, int* status, RCDuoTROResult* result, BOOL* done) {
-    pthread_mutex_lock(&state->lock);
+    atomic_thread_fence(memory_order_acquire);
     if (status) *status = state->status;
     if (result) *result = state->result;
-    if (done) *done = state->workerDone;
-    pthread_mutex_unlock(&state->lock);
+    if (done) *done = atomic_load_explicit(&state->workerDone, memory_order_acquire);
 }
 
 static BOOL RCIOStatus(int status, NSError** error, NSString* operation) {
@@ -139,7 +106,7 @@ BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO* io, NSError** error) {
         return NO;
     }
     RCIOState* state = calloc(1, sizeof(*state));
-    if (!state || pthread_mutex_init(&state->lock, NULL) != 0 || pthread_cond_init(&state->changed, NULL) != 0) {
+    if (!state) {
         free(state);
         if (error) *error = RCIOError(5, @"worker state allocation failed");
         return NO;
@@ -246,8 +213,6 @@ void RCDuoWorkerIOClose(RCDuoWorkerIO* io) {
         return;
     }
     if (state->threadCreated) pthread_join(state->thread, NULL);
-    pthread_cond_destroy(&state->changed);
-    pthread_mutex_destroy(&state->lock);
     free(state);
     memset(io, 0, sizeof(*io));
 }

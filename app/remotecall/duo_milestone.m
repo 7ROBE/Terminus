@@ -184,7 +184,6 @@ static BOOL RCDuoIssueMutexWake(RCDuoMutexWakeContext* context, BOOL* wakeThread
         if (error && !*error) *error = RCError(54, @"dedicated mutex wake thread was not ready");
         return NO;
     }
-    RCLog(logger, @"RC DUO IO phase=mutex-wake state=begin owner=dedicated-thread");
     atomic_store_explicit(&context->phase, RCDuoMutexWakeRun, memory_order_release);
     for (unsigned tick = 0; tick < 500; ++tick) {
         if (atomic_load_explicit(&context->phase, memory_order_acquire) == RCDuoMutexWakeDone) break;
@@ -194,7 +193,6 @@ static BOOL RCDuoIssueMutexWake(RCDuoMutexWakeContext* context, BOOL* wakeThread
     int kr = atomic_load_explicit(&context->result, memory_order_relaxed);
     BOOL released = phase == RCDuoMutexWakeDone;
     if (wakeThreadReleased) *wakeThreadReleased = released;
-    RCLog(logger, @"RC DUO IO phase=mutex-wake state=done result=0x%x released=%d", kr, released);
     if (!released || kr != KERN_SUCCESS) {
         if (error && !*error) *error = RCError(54, [NSString stringWithFormat:@"dedicated dummy mutex wake failed: released=%d result=0x%x", released, kr]);
         return NO;
@@ -262,15 +260,12 @@ static BOOL RCWrite64(uint64_t address, uint64_t value, NSError** error, NSStrin
 }
 
 static BOOL RCQuiesceTransport(uint32_t timeoutMs, krw_log_block_t logger, NSError** error, NSString* phase) {
-    RCLog(logger, @"RC DUO IO phase=transport-quiesce state=begin label=%@ timeout_ms=%u", phase, timeoutMs);
     if (krw_transport_quiesce(timeoutMs) != KRWStatusOK) {
         if (error) {
             *error = RCError(74, [NSString stringWithFormat:@"transport quiesce %@ failed: %@", phase, krw_last_error()]);
         }
-        RCLog(logger, @"RC DUO IO phase=transport-quiesce state=failed label=%@ error=%@", phase, krw_last_error());
         return NO;
     }
-    RCLog(logger, @"RC DUO IO phase=transport-quiesce state=done label=%@", phase);
     return YES;
 }
 
@@ -488,7 +483,6 @@ static BOOL RCPrepareCrossProcessExceptionReply(uint64_t kernelThread, uint64_t 
         !RCQuiesceTransport(180000, logger, error, [@"state-reply-" stringByAppendingString:phase])) {
         return NO;
     }
-    RCLog(logger, @"RC DUO STATE_REPLY phase=%@ policy=mach-exception-bit-clear options=0x%016llx", phase, originalOptions);
     return YES;
 }
 
@@ -561,7 +555,6 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
     if (!RCSetThreadState(helperMach, helperThread, &state, error)) {
         goto cleanup;
     }
-    RCLog(logger, @"RC DUO ARM HELPER prepared=0x%016llx dummy=0x%016llx", helperThread, dummyThread);
     wakeContext = calloc(1, sizeof(*wakeContext));
     if (!wakeContext) {
         if (error) *error = RCError(49, @"could not allocate dedicated mutex wake context");
@@ -596,10 +589,6 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
         if (error) *error = RCError(49, [NSString stringWithFormat:@"dummy TRO mutex was not initially clear: 0x%016llx", dummyMutex]);
         goto cleanup;
     }
-    RCLog(logger,
-          @"RC DUO ARM owner=dedicated-wake-thread thread=0x%016llx ctid=0x%x "
-          @"rpc_thread_separated=1",
-          wakeThread, ownerCtid);
     // Once the owner field may have changed, no Mach operation may target the
     // dummy until the ownerless handoff has been proved by readback. The
     // dedicated wake owner remains in a syscall-free user loop while the
@@ -607,7 +596,6 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
     // the real lock/unlock wake. Run 64 proved that the receiving controller
     // thread itself cannot safely be the forged owner.
     if (dummyMutexSafe) *dummyMutexSafe = NO;
-    RCLog(logger, @"RC DUO IO phase=owner-store state=begin address=0x%016llx owner=0x%x", dummyThread + o->thread_mutex_lck_mtx_data, ownerCtid);
     // The controller cannot issue socket requests while its helper owns this
     // lock. The autonomous worker performs every dependent read and write.
     RCDuoTROPlan plan = {
@@ -623,7 +611,6 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
     };
     if (postWake) plan.postWake = *postWake;
     if (!RCDuoWorkerIOTROBegin(gRCDuoWorkerIO, &plan, error)) goto cleanup;
-    RCLog(logger, @"RC DUO IO phase=owner-store state=done mode=queued-worker");
     kr = thread_resume(helperMach);
     if (kr != KERN_SUCCESS) {
         if (error) *error = RCError(50, [NSString stringWithFormat:@"TRO helper thread_resume failed: 0x%x", kr]);
@@ -637,10 +624,6 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
     if (!ownerless || !quiesced) goto cleanup;
     if (dummyMutexSafe) *dummyMutexSafe = YES;
     if (actionsMayBeInstalled) *actionsMayBeInstalled = (workerResult.flags & RCDuoTROResultRetargetAttempted) != 0;
-    RCLog(logger,
-          @"RC DUO ARM method=queued-worker-tro script_pass=%d flags=0x%x sp=0x%016llx "
-          @"slot=0x%016llx mask=0x%016llx port=0x%x",
-          scriptPassed, workerResult.flags, workerResult.kernelSP, workerResult.troSlot, workerResult.savedMask, exceptionPort);
     // Waking the dummy also releases a helper whose stack signature did
     // not match. Its exception action then stays on the owned dummy. The
     // dedicated thread must perform this operation because it is also the
@@ -662,7 +645,6 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
         if (waitTicks != 0 && (waitTicks % 100) == 0 && wakeRetries < 3) {
             ++wakeRetries;
             kern_return_t retryKR = thread_set_exception_ports(dummyThreadMach, 0, exceptionPort, behavior, flavor);
-            RCLog(logger, @"RC DUO IO phase=helper-wake-retry attempt=%u result=0x%x", wakeRetries, retryKR);
             if (retryKR != KERN_SUCCESS) break;
         }
         usleep(10000);
@@ -678,16 +660,11 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
         goto cleanup;
     }
     if (!scriptPassed) {
-        RCLog(logger, @"RC DUO ARM RECOVERED helper_result=0x0 phase=%u flags=0x%x", workerResult.phase, workerResult.flags);
         goto cleanup;
     }
     if (postWake && !RCDuoWorkerIOTROTrigger(gRCDuoWorkerIO, error)) {
         goto cleanup;
     }
-    RCLog(logger,
-          @"RC DUO ARM COMPLETE helper_result=0x0 mode=queued-worker wait_ms=%u "
-          @"post_wake_triggered=%d",
-          waitTicks * 10, postWake != NULL);
     success = YES;
 cleanup:
     if (helperResumed) {
@@ -959,8 +936,6 @@ static BOOL RCDuoRemoteDispatch(RCDuoPACSigner* signer, uint64_t targetThread, u
     *pending = next;
     *pendingActive = YES;
     BOOL valid = next.exception == EXC_BAD_ACCESS && next.codeCount >= 2 && next.code[1] == UINT64_C(0x401);
-    RCLog(logger, @"RC DUO CALL call=%@ mode=%@ function=0x%016llx return=0x%016llx exception=%u code1=0x%016llx valid=%d", label, noPtrauth ? @"no-ptrauth" : @"signed", targetFunction,
-          next.state.x[0], next.exception, next.codeCount >= 2 ? next.code[1] : 0, valid);
     if (!valid) {
         if (error) *error = RCError(161, [NSString stringWithFormat:@"remote call %@ did not reach the return sentinel", label]);
         return NO;
@@ -1019,7 +994,6 @@ static BOOL RCDuoEnableNoPtrauthThreadState(uint64_t targetThread, uint64_t orig
         if (error && !*error) *error = RCError(168, [NSString stringWithFormat:@"target no-ptrauth flag readback mismatch: got=0x%016llx expected=0x%016llx", readback, desired]);
         return NO;
     }
-    RCLog(logger, @"RC DUO STATE_MODE no_ptrauth=1 already=%d machine_word=0x%016llx persistent=target-lifetime", alreadyEnabled, readback);
     return YES;
 }
 
@@ -1179,9 +1153,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
          * persistent x1 state-mode bit is the provenance marker that lets the
          * next launch safely replace that stale action through XNU. */
         inheritedStaleActions = YES;
-        RCLog(logger, @"RC DUO HANDLER stale_action=0x%016llx provenance=no-ptrauth replacing=1", originalActionsPointer);
-    } else if (originalActionsPointer != 0) {
-        RCLog(logger, @"RC DUO HANDLER allocated_actions=1 selected_ports=clear");
     }
     if ((targetRopKey | targetJopKey) == 0) {
         operationError = RCError(60, @"target PAC keys were both zero");
@@ -1253,7 +1224,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         dummyThreadMach = candidateMach[selectedCandidate];
         dummyThread = candidateThread[selectedCandidate];
         dummyTro = candidateTro[selectedCandidate];
-        RCLog(logger, @"RC DUO DUMMY candidate=%d/%d tro=0x%016llx target=0x%016llx ordering=exact-no-order", selectedCandidate + 1, RCDummyCandidateCount, dummyTro, targetTro);
     }
     for (unsigned candidate = 0; candidate < RCDummyCandidateCount; ++candidate) {
         if ((int)candidate == selectedCandidate || !MACH_PORT_VALID(candidateMach[candidate])) continue;
@@ -1306,7 +1276,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         if (!operationError) operationError = RCError(66, [NSString stringWithFormat:@"task_exc_guard readback mismatch: got=0x%016llx expected=0x%016llx", guardReadback, deliverGuardWord]);
         goto cleanup;
     }
-    RCLog(logger, @"RC DUO GUARD address=0x%016llx original=0x%016llx deliver=0x%016llx", guardWordAddress, originalGuardWord, deliverGuardWord);
 
     // Prepare and verify every target-thread field before the TRO swap.  Once
     // exception actions are installed the old threads_ro allocation may be
@@ -1322,7 +1291,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
                 RCError(64, [NSString stringWithFormat:@"thread guard-field readback mismatch: info=0x%016llx/0x%016llx code=0x%016llx/0x%016llx", armedMachInfo, machInfo, armedCode, guardCode]);
         goto cleanup;
     }
-    RCLog(logger, @"RC DUO INJECT fields_ready=1 info=0x%016llx code=0x%016llx", armedMachInfo, armedCode);
 
     // In particular, drain the model that read targetTro+exc_actions before
     // thread_set_exception_ports can retire that threads_ro allocation.
