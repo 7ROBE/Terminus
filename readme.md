@@ -1,11 +1,11 @@
 # Terminus
 
 Terminus uses the Apple Neural Engine (ANE) to establish kernel access on iOS
-27.0 through 27.2.1. It derives addresses from the exact kernelcache and
-selects a carrier from the live ANE architecture. Compatible targets create
+27.0 through 27.2.1. It selects exact machine/build offsets and verifies them
+against the live ANE architecture. Compatible targets create
 one persistent socket, so later reads and writes load no ANE models. Terminus
-has no runtime device-profile table or dependency on another kernel-access
-project. iOS 26.x and iOS 18.x are not susceptible to this bug.
+has no dependency on another kernel-access project. iOS 26.x and iOS 18.x are
+not susceptible to this bug.
 
 The Terminus app contains two actions. `KRW POC` initializes and verifies the
 kernel primitive. `REMOTECALL` initializes the same primitive and installs the
@@ -13,26 +13,26 @@ SpringBoard overlay demonstration.
 
 ## Device support
 
-Terminus checks support from the exact kernelcache and the live ANE hardware
-description at runtime. The following device/build pairs have completed
-separate hardware validation:
+The app selects one row from [offsets.c](sources/kaslr/offsets.c) using the
+running machine identifier and OS build. The exact kernelcache must still
+match the running kernel before KASLR recovery starts. Unknown pairs fail
+before the first ANE model load.
 
-| Device | iOS version | Build |
-| --- | --- | --- |
-| iPad mini (A17 Pro, `iPad16,1`) | 27.2.1 | `24B156` |
-| iPhone 11 (`iPhone12,1`) | 27.2.1 | `24B156` |
-| iPhone 11 Pro (`iPhone12,3`) | 27.2.1 | `24B156` |
-| iPhone 11 Pro Max (`iPhone12,5`) | 27.2.1 | `24B156` |
-| iPhone SE (2nd generation, `iPhone12,8`) | 27.0.1 | `24A446` |
-| iPhone SE (2nd generation, `iPhone12,8`) | 27.2.1 | `24B156` |
-| iPhone 18 Pro (`iPhone19,2`) | 27.0.1 | `24A446` |
-| iPhone Duo (`iPhone19,4`) | 27.1 | `24A94425` |
+Supported rows are grouped by build:
 
-The app does not load [device_profiles](device_profiles/). It derives moving
-kernel globals from instructions, Mach-O ownership and chained pointers. It
-derives HWX patch locations from model symbols, relocations and graph shape.
-The live ANE subtype and the derived driver geometry select one sealed model
-set. Unknown or ambiguous layouts fail before the first model load.
+- `24A437`: iPhone13,1, iPhone14,3, iPhone16,2, iPhone17,1
+- `24A446`: iPad14,5; iPhone12,8; iPhone13,1/3/4; iPhone14,2/3/7;
+  iPhone15,2/4; iPhone16,1/2; iPhone17,1/3/5; iPhone18,1/2/4;
+  iPhone19,2/3
+- `24A94232` and `24A94425`: iPhone19,4
+- `24B119`: iPhone12,1; iPhone14,4; iPhone15,2; iPhone18,3
+- `24B156`: iPad16,1; iPad17,1; iPhone12,1/3/5/8; iPhone14,5;
+  iPhone15,2/3; iPhone16,1; iPhone18,1/2/3/4
+- `24B91034`: iPhone19,4
+
+The live ANE subtype and the selected driver geometry choose one sealed model
+set. Each row includes the kernel ranges, socket globals, and RemoteCall
+layout used for that exact build.
 
 ## ANE parser bug
 
@@ -67,8 +67,8 @@ preserves each live pointer's four-bit memory tag and refuses RemoteCall if the
 socket did not become active. `krw_deinit` restores the socket queue and
 releases the sockets, mapping and locked page.
 
-An iPhone 11 Pro Max on `24B156` passed cold and same-boot cached launches,
-socket read/write activation and background cleanup without a device profile.
+An iPhone 11 Pro Max on `24B156` passed cold and repeated launches, socket
+read/write activation, and background cleanup with its selected offsets row.
 
 ### How the stable carrier works
 
@@ -109,8 +109,8 @@ least 12 distinct return addresses and twice the runner-up's support.
 
 On a cold run, `libgrabkernel2` downloads and caches the exact kernelcache. A
 bundled `kernelcache.<machine>-<build>` or `kernelcache` also works. Terminus
-checks the kernel UUID or `kern.version`, then derives the target descriptor.
-It binds the recovered slide and layout to the current boot.
+checks the kernel UUID or `kern.version`, then applies the matching offsets
+row to the recovered slide.
 
 The LZFSE disclosure is fixed in iOS 27.3. Terminus's supported 27.0 through
 27.2.1 builds remain in range; a fixed build fails closed after the trigger

@@ -143,8 +143,7 @@ BOOL KRWTargetConfigure(const KRWKernelLayout *layout,
     }
 
     char validation[160] = {0};
-    if (krw_kernel_layout_validate(layout, validation,
-                                   sizeof(validation)) != 0) {
+    if (krw_offsets_validate(layout, validation, sizeof(validation)) != 0) {
         return KRWTargetFail(errorMessage,
             [NSString stringWithFormat:@"invalid derived kernel layout: %s",
                 validation]);

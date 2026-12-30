@@ -1,5 +1,5 @@
 #import <Foundation/Foundation.h>
-#import "../kaslr/kernel_layout.h"
+#import "../kaslr/offsets.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

@@ -1,5 +1,5 @@
-#ifndef TERMINUS_KERNEL_LAYOUT_H
-#define TERMINUS_KERNEL_LAYOUT_H
+#ifndef TERMINUS_OFFSETS_H
+#define TERMINUS_OFFSETS_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -14,11 +14,11 @@ typedef enum {
     KRWANEGenerationH16 = 16,
 } KRWANEGeneration;
 
-// Every address is an unslid kernel virtual byte address from the exact
-// kernelcache. The app derives this object before it starts ANE. It owns the
-// object for one initialization and stores a copy only when that copy is bound
-// to the current boot. Sizes are bytes. Cache controls point at 0x28-byte
-// records. Cache data fields point at their complete backing arrays.
+/*
+ * One exact kernel layout. Addresses are unslid kernel virtual byte
+ * addresses. Sizes and offsets are bytes. The caller owns one copied object
+ * for an initialization; the static table owns the source values forever.
+ */
 typedef struct {
     uint64_t staticKernelBase;
     uint64_t imageSize;
@@ -53,25 +53,17 @@ typedef struct {
     uint32_t writeHighPlane;
 } KRWKernelLayout;
 
-// Parse one decompressed fileset kernelcache. The parser accepts no device or
-// build input. It finds each address from Mach-O ownership, chained pointers,
-// or a unique ARM64 data-flow signature. `reason` receives a short failure
-// description when supplied.
-int krw_kernel_layout_resolve(const void *bytes,
-                              size_t length,
-                              KRWKernelLayout *layout,
-                              char *reason,
-                              size_t reasonSize);
+/* Selects an exact record. Unknown pairs fail before ANE starts. */
+int krw_offsets_find(const char *machine, const char *build,
+                     KRWKernelLayout *layout,
+                     char *reason, size_t reasonSize);
 
-// Check a previously derived object before reuse from the same-boot cache.
-// This validates complete ranges and fixed relationships. It cannot establish
-// kernel identity; the caller must bind the object to the current boot.
-int krw_kernel_layout_validate(const KRWKernelLayout *layout,
-                               char *reason,
-                               size_t reasonSize);
+int krw_offsets_validate(const KRWKernelLayout *layout,
+                         char *reason, size_t reasonSize);
 
 #ifdef __cplusplus
 }
 #endif
 
 #endif
+

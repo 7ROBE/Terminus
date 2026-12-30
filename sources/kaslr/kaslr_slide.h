@@ -2,7 +2,7 @@
 #define TERMINUS_KASLR_SLIDE_H
 
 #include <stdint.h>
-#include "kernel_layout.h"
+#include "offsets.h"
 
 #ifdef __cplusplus
 extern "C" {

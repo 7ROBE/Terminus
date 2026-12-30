@@ -1254,12 +1254,11 @@ static uint64_t rc_msg(rc_session *s, uint64_t recv, const char *sel,
 #define RC_TABLE_MAX     0x140
 #define RC_PHASE_PAUSE_US (12 * 1000 * 1000ULL)
 
-int rc_run(void (^progress)(NSInteger stage))
+int rc_run(void)
 {
     int ok = 0;
     NSLog(@"[rc] demo start");
     jbinfo_initialize_boot_constants();
-    if (progress) progress(0);
 
     pid_t livePid = RCDemoPIDForName("SpringBoard");
     uint64_t proc = rc_proc_by_name("SpringBoard");
@@ -1350,7 +1349,6 @@ int rc_run(void (^progress)(NSInteger stage))
         NSLog(@"[rc] demo: session start failed");
         return -1;
     }
-    if (progress) progress(1);
 
     // ---- phase 1: scratch buffer, planted strings, overlay window ----
     uint64_t buf = rc_session_call(&s, mallocFn, (uint64_t[]){0x400}, 1, 8000);
@@ -1384,7 +1382,6 @@ int rc_run(void (^progress)(NSInteger stage))
     rc_session_stop(&s, 8000);
     usleep(RC_PHASE_PAUSE_US);
     if (!rc_session_resume(&s)) goto out;
-    if (progress) progress(2);
 
     // ---- phase 2: image view ----
     uint64_t pathStr = rc_msg(&s, strCls, "stringWithUTF8String:", 1,
@@ -1439,7 +1436,6 @@ int rc_run(void (^progress)(NSInteger stage))
     rc_session_stop(&s, 8000);
     usleep(RC_PHASE_PAUSE_US);
     if (!rc_session_resume(&s)) goto out;
-    if (progress) progress(3);
 
     // ---- phase 3: configure, add, and reveal both bounces in one commit ----
     if (animX && n325) rc_msg(&s, animX, "setToValue:", 1, n325, 0, 0, 0);

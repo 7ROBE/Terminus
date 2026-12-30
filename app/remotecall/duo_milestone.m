@@ -2227,7 +2227,7 @@ static BOOL RCDuoRunOverlay(
     RCDuoPACSigner *signer, uint64_t targetThread,
     uint64_t targetOriginalOptions, mach_port_t exceptionPort,
     RCDuoExceptionMessage *pending, BOOL *pendingActive,
-    void (^progress)(NSInteger), krw_log_block_t logger, NSError **error) {
+    krw_log_block_t logger, NSError **error) {
     uint64_t objcMsgSend = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT,
                                                          "objc_msgSend");
     uint64_t mallocFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "malloc");
@@ -2306,7 +2306,6 @@ static BOOL RCDuoRunOverlay(
 
     uint64_t result = 0;
     uint64_t arguments[8] = {0};
-    if (progress) progress(1);
     arguments[0] = 0x400;
     if (!RCDuoRemoteDispatch(signer, targetThread, targetOriginalOptions,
             exceptionPort, pending, pendingActive, mallocFn, arguments, 1,
@@ -2370,7 +2369,6 @@ static BOOL RCDuoRunOverlay(
             exceptionPort, pending, pendingActive,
             RCDuoOverlayPhasePauseSeconds, difftimeFn, runLoopFn,
             runLoopMode, logger, error, @"phase-1")) return NO;
-    if (progress) progress(2);
 
     uint64_t pathString = 0, image = 0;
     if (!RCDuoRemoteMessage(signer, targetThread, targetOriginalOptions,
@@ -2474,7 +2472,6 @@ static BOOL RCDuoRunOverlay(
             exceptionPort, pending, pendingActive,
             RCDuoOverlayPhasePauseSeconds, difftimeFn, runLoopFn,
             runLoopMode, logger, error, @"phase-2")) return NO;
-    if (progress) progress(3);
 
     if (animationX && number325 && !RCDuoRemoteMessage(
             signer, targetThread, targetOriginalOptions, exceptionPort,
@@ -2596,9 +2593,7 @@ static BOOL RCDuoRunOverlay(
     return YES;
 }
 
-static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
-                               void (^progress)(NSInteger),
-                               pid_t *remotePID, krw_log_block_t logger,
+static BOOL RCRunDuoRemoteCall(krw_log_block_t logger,
                                NSError **error) {
     if (gRCDuoWorkerIOQuarantined) {
         if (error) *error = RCError(2,
@@ -2677,7 +2672,6 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
     BOOL success = NO;
 
     RCLog(logger, @"RC DUO BEGIN slide=0x%016llx", info.kernelSlide);
-    if (runOverlay && progress) progress(0);
     pid_t springBoardPID = RCTargetPIDFromArguments();
     if (!RCReadSessionBegin(&operationError,
                             @"remote-call discovery")) goto cleanup;
@@ -3106,14 +3100,14 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
         returnException.state.pc, returnException.state.x[0], validReturnTrap);
 
     BOOL pendingActive = YES;
-    BOOL overlayPassed = !runOverlay;
+    BOOL overlayPassed = NO;
     RCDuoThreadState phaseOriginalState = firstException.state;
-    if (runOverlay && validReturnTrap && observedPID == springBoardPID) {
+    if (validReturnTrap && observedPID == springBoardPID) {
         overlayPassed = RCDuoRunOverlay(
             &pacSigner, targetThread, targetOriginalOptions, exceptionPort,
-            &returnException, &pendingActive, progress, logger,
+            &returnException, &pendingActive, logger,
             &operationError);
-    } else if (runOverlay && !operationError) {
+    } else if (!operationError) {
         operationError = RCError(46, [NSString stringWithFormat:
             @"remote getpid preflight returned %d, expected %d",
             observedPID, springBoardPID]);
@@ -3202,7 +3196,7 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
             springBoardPID]);
         goto cleanup;
     }
-    if (runOverlay && !overlayPassed) {
+    if (!overlayPassed) {
         if (!operationError)
             operationError = RCError(167, @"Duo RemoteCall overlay failed");
         goto cleanup;
@@ -3324,10 +3318,9 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
             clearedTro, clearedActions, restoredMachineFlags);
     }
 
-    if (remotePID) *remotePID = observedPID;
     RCLog(logger,
-        @"RC DUO PASS function=%@ pid=%d thread=0x%016llx restore=state,fields,task-guard,machine-flags handler=cleared",
-        runOverlay ? @"remote-call" : @"getpid", observedPID,
+        @"RC DUO PASS function=remote-call pid=%d thread=0x%016llx restore=state,fields,task-guard,machine-flags handler=cleared",
+        observedPID,
         targetThread);
     success = YES;
 
@@ -3490,17 +3483,6 @@ cleanup:
     return success;
 }
 
-BOOL krw_duo_remote_call(void (^progress)(NSInteger),
-                         krw_log_block_t logger, NSError **error) {
-    return RCRunDuoRemoteCall(YES, progress, NULL, logger, error);
-}
-
-BOOL krw_duo_getpid(pid_t *remotePID,
-                    krw_log_block_t logger, NSError **error) {
-    if (!remotePID) {
-        if (error) *error = RCError(2, @"getpid test requires an output PID");
-        return NO;
-    }
-    *remotePID = -1;
-    return RCRunDuoRemoteCall(NO, nil, remotePID, logger, error);
+BOOL krw_duo_remote_call(krw_log_block_t logger, NSError **error) {
+    return RCRunDuoRemoteCall(logger, error);
 }

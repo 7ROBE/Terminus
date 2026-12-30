@@ -26,7 +26,7 @@ static BOOL RunDuo(void)
     NSError *error = nil;
     BOOL attached = RCDuoWorkerIOConnect(&io, NULL, &error) &&
                     krw_duo_attach_worker_io(&io, &error);
-    BOOL passed = attached && krw_duo_remote_call(nil, ^(NSString *line) {
+    BOOL passed = attached && krw_duo_remote_call(^(NSString *line) {
         DemoLog(line);
     }, &error);
 
@@ -56,7 +56,7 @@ static BOOL RunLegacy(void)
         return NO;
     }
 
-    int status = rc_run(nil);
+    int status = rc_run();
     NSString *endError = nil;
     if (!RCBulkSessionEnd(&endError)) {
         DemoLog([NSString stringWithFormat:

@@ -809,11 +809,13 @@ static int kslide_main(int argc, char **argv)
 		return 2;
 	}
 
-	char ver[32] = "?", build[32] = "?";
+	char machine[32] = "?", ver[32] = "?", build[32] = "?";
 	size_t l = sizeof ver;
 	sysctlbyname("kern.osproductversion", ver, &l, NULL, 0);
 	l = sizeof build;
 	sysctlbyname("kern.osversion", build, &l, NULL, 0);
+	l = sizeof machine;
+	sysctlbyname("hw.machine", machine, &l, NULL, 0);
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	printf("[*] iOS %s (%s), uid %d\n", ver, build, (int)getuid());
 
@@ -823,10 +825,10 @@ static int kslide_main(int argc, char **argv)
 		return 2;
 	}
 	char layout_reason[256] = {0};
-	if (krw_kernel_layout_resolve(kc, kc_len, &g_result.kernelLayout,
-	                              layout_reason, sizeof layout_reason) != 0 ||
+	if (krw_offsets_find(machine, build, &g_result.kernelLayout,
+	                     layout_reason, sizeof layout_reason) != 0 ||
 	    g_result.kernelLayout.staticKernelBase != kern_base) {
-		fprintf(stderr, "cannot derive the kernel layout: %s\n",
+		fprintf(stderr, "cannot select kernel offsets: %s\n",
 		        layout_reason[0] ? layout_reason : "kernel base mismatch");
 		kslide_kc_unusable = 1;
 		return 2;
@@ -835,7 +837,7 @@ static int kslide_main(int argc, char **argv)
 		kslide_kc_unusable = 1;
 		return 2;
 	}
-	printf("[*] kernel layout derived from the exact kernelcache\n");
+	printf("[*] exact machine/build offsets selected\n");
 	KVA_BAND = kern_base & KVA_MASK;
 	/* main can run more than once in a process (the app's Run button) */
 	free(votes);

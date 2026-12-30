@@ -17,7 +17,6 @@ enum {
     RCProcAllPIDs = 1,
     RCProcPIDOffset = 0x60,
     RCProcPIDHashLinkOffset = 0xa0,
-    RCProcListNextOffset = 0,
     RCProcROOffset = 0x18,
     RCProcROTaskOffset = 0x8,
     RCTaskThreadsOffset = 0x50,
@@ -33,7 +32,6 @@ enum {
 static RCDemoLayout gLayout;
 static BOOL gLayoutReady;
 static pid_t gSpringBoardPID = -1;
-static uint64_t gSpringBoardProc;
 
 static BOOL RCFail(NSString **error, NSString *message)
 {
@@ -348,37 +346,6 @@ static BOOL RCResolveSharedCacheSlide(RCDemoLayout *layout, NSString **error)
     return YES;
 }
 
-static BOOL RCResolveProcNames(RCDemoLayout *layout, NSString **error)
-{
-    char selfName[64] = {0};
-    if (proc_name(getpid(), selfName, sizeof(selfName)) <= 0) {
-        return RCFail(error, @"could not read this process name");
-    }
-    size_t nameSize = strnlen(selfName, sizeof(selfName)) + 1;
-    if (nameSize < 2 || nameSize > sizeof(selfName)) {
-        return RCFail(error, @"this process name is invalid");
-    }
-
-    enum { RCProcNameSearchStart = 0x500, RCProcNameSearchSize = 0x100 };
-    uint8_t bytes[RCProcNameSearchSize] = {0};
-    if (!RCRead(layout->self_proc + RCProcNameSearchStart,
-                bytes, sizeof(bytes))) {
-        return RCFail(error, @"could not inspect this process name fields");
-    }
-    for (uint32_t offset = 0;
-         offset + nameSize <= sizeof(bytes) &&
-         layout->proc_name_count < 4; ++offset) {
-        if (memcmp(bytes + offset, selfName, nameSize) != 0) continue;
-        layout->proc_name[layout->proc_name_count++] =
-            RCProcNameSearchStart + offset;
-    }
-    if (layout->proc_name_count == 0) {
-        return RCFail(error, @"live proc name fields were not found");
-    }
-    layout->proc_list_next = RCProcListNextOffset;
-    return YES;
-}
-
 BOOL RCDemoResolveTarget(NSString **error)
 {
     RCDemoLayout layout = {0};
@@ -404,7 +371,6 @@ BOOL RCDemoResolveTarget(NSString **error)
     if (!RCResolveProc(&layout, getpid(), &layout.self_proc, error) ||
         !RCResolveTaskAndThread(&layout, error) ||
         !RCResolveIPC(&layout, error) ||
-        !RCResolveProcNames(&layout, error) ||
         (layout.target == RCDemoTargetDuo &&
          !RCResolveSharedCacheSlide(&layout, error))) {
         memset(&gLayout, 0, sizeof(gLayout));
@@ -474,12 +440,11 @@ pid_t RCDemoPIDForName(const char *name)
 {
     if (!name || !*name) return -1;
     BOOL springBoard = strcmp(name, "SpringBoard") == 0;
-    if (springBoard && gSpringBoardPID > 1 && gLayoutReady) {
-        uint64_t proc = 0;
-        if (RCResolveProc(&gLayout, gSpringBoardPID, &proc, NULL) &&
-            proc == gSpringBoardProc) return gSpringBoardPID;
+    if (springBoard && gSpringBoardPID > 1) {
+        char cachedName[64] = {0};
+        if (proc_name(gSpringBoardPID, cachedName, sizeof(cachedName)) > 0 &&
+            strcmp(cachedName, name) == 0) return gSpringBoardPID;
         gSpringBoardPID = -1;
-        gSpringBoardProc = 0;
     }
     int bytes = proc_listpids(RCProcAllPIDs, 0, NULL, 0);
     if (bytes > 0) {
@@ -495,11 +460,7 @@ pid_t RCDemoPIDForName(const char *name)
                 if (proc_name(pids[index], processName,
                               sizeof(processName)) > 0 &&
                     strcmp(processName, name) == 0) {
-                    if (springBoard) {
-                        gSpringBoardPID = pids[index];
-                        RCResolveProc(&gLayout, gSpringBoardPID,
-                                      &gSpringBoardProc, NULL);
-                    }
+                    if (springBoard) gSpringBoardPID = pids[index];
                     return pids[index];
                 }
             }
@@ -517,46 +478,11 @@ pid_t RCDemoPIDForName(const char *name)
             char processName[64] = {0};
             if (proc_name(pid, processName, sizeof(processName)) > 0 &&
                 strcmp(processName, name) == 0) {
-                if (springBoard) {
-                    gSpringBoardPID = pid;
-                    RCResolveProc(&gLayout, gSpringBoardPID,
-                                  &gSpringBoardProc, NULL);
-                }
+                if (springBoard) gSpringBoardPID = pid;
                 return pid;
             }
         }
         first = limits[range] + 1;
     }
-    if (!gLayoutReady || gLayout.proc_name_count == 0) return -1;
-
-    // New processes are inserted at the process-list head. Start at this app
-    // and follow older processes. SpringBoard predates the app, so this never
-    // needs a global list-head address or an unowned starting pointer.
-    uint64_t proc = gLayout.self_proc;
-    size_t wantedSize = strnlen(name, 63) + 1;
-    if (wantedSize < 2 || wantedSize > 64) return -1;
-    for (unsigned count = 0; count < 4096 && proc; ++count) {
-        uint32_t pid = UINT32_MAX;
-        if (!RCRead(proc + gLayout.proc_pid, &pid, sizeof(pid)) ||
-            pid > 99999) break;
-        for (uint32_t index = 0; index < gLayout.proc_name_count; ++index) {
-            char processName[64] = {0};
-            if (!RCRead(proc + gLayout.proc_name[index], processName,
-                        wantedSize)) return -1;
-            if (memcmp(processName, name, wantedSize) == 0) {
-                if (springBoard) {
-                    gSpringBoardPID = (pid_t)pid;
-                    gSpringBoardProc = proc;
-                }
-                return (pid_t)pid;
-            }
-        }
-        uint64_t next = 0;
-        if (!RCReadPointer(proc + gLayout.proc_list_next,
-                           gLayout.kernel_va_bits, &next) ||
-            next == proc) break;
-        proc = next;
-    }
-    NSLog(@"[Demo] proc walk did not find %s", name);
     return -1;
 }

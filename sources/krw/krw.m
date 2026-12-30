@@ -4,58 +4,14 @@
 #import "grabkernel.h"
 
 #import <CommonCrypto/CommonDigest.h>
-#import <errno.h>
-#import <fcntl.h>
 #import <limits.h>
 #import <sys/sysctl.h>
-#import <sys/time.h>
 #import <string.h>
-#import <unistd.h>
 
 static NSString *const KRWErrorDomain = @"com.0xjohnny.krw";
 
 static const unsigned kKASLRDisclosureTimeoutSeconds = 60;
 static const NSTimeInterval kActivationQuiesceTimeout = 180.0;
-
-static void FsyncParentDirectory(NSURL *url) {
-    NSURL *parent = [url URLByDeletingLastPathComponent];
-    int fd = open(parent.fileSystemRepresentation, O_RDONLY);
-    if (fd >= 0) {
-        fsync(fd);
-        fcntl(fd, F_FULLFSYNC, 0);
-        close(fd);
-    }
-}
-
-static BOOL DurableSyncFD(int fd) {
-    if (fsync(fd) != 0) return NO;
-    if (fcntl(fd, F_FULLFSYNC, 0) == 0) return YES;
-    return errno == EINVAL || errno == ENOTSUP;
-}
-
-static BOOL DurableWriteData(NSURL *url, NSData *data) {
-    if (!data) return NO;
-    int fd = open(url.fileSystemRepresentation,
-                  O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) return NO;
-    const uint8_t *cursor = data.bytes;
-    size_t remaining = data.length;
-    BOOL ok = YES;
-    while (remaining != 0) {
-        ssize_t written = write(fd, cursor, remaining);
-        if (written < 0 && errno == EINTR) continue;
-        if (written <= 0) {
-            ok = NO;
-            break;
-        }
-        cursor += written;
-        remaining -= (size_t)written;
-    }
-    if (ok) ok = DurableSyncFD(fd);
-    close(fd);
-    FsyncParentDirectory(url);
-    return ok;
-}
 
 static NSString *SHA256(NSData *data) {
     if (!data || data.length > UINT32_MAX) return @"";
@@ -79,52 +35,6 @@ static NSString *SysctlString(const char *name) {
                                   encoding:NSUTF8StringEncoding];
 }
 
-static NSString *CanonicalUUIDString(NSString *candidate) {
-    if (![candidate isKindOfClass:NSString.class] || !candidate.length) return nil;
-    NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:candidate];
-    return uuid.UUIDString;
-}
-
-static NSDictionary<NSString *, id> *CurrentBootBinding(void) {
-    NSMutableDictionary<NSString *, id> *binding = [NSMutableDictionary dictionary];
-    NSString *deviceSession = CanonicalUUIDString(SysctlString("kern.bootsessionuuid"));
-    if (deviceSession) binding[@"boot_session"] = deviceSession;
-
-    struct timeval bootTime = {0};
-    size_t size = sizeof(bootTime);
-    if (sysctlbyname("kern.boottime", &bootTime, &size, NULL, 0) == 0 &&
-        size == sizeof(bootTime) && bootTime.tv_sec > 0) {
-        binding[@"boot_time_sec"] = @((long long)bootTime.tv_sec);
-        binding[@"boot_time_usec"] = @((int)bootTime.tv_usec);
-    }
-    return binding;
-}
-
-static BOOL BootBindingMatches(NSDictionary<NSString *, id> *cached,
-                               NSDictionary<NSString *, id> *current) {
-    BOOL matched = NO;
-    NSNumber *currentSec = current[@"boot_time_sec"];
-    NSNumber *currentUsec = current[@"boot_time_usec"];
-    if (currentSec && currentUsec) {
-        NSNumber *cachedSec = cached[@"boot_time_sec"];
-        NSNumber *cachedUsec = cached[@"boot_time_usec"];
-        if (![cachedSec isKindOfClass:NSNumber.class] ||
-            ![cachedUsec isKindOfClass:NSNumber.class] ||
-            cachedSec.longLongValue != currentSec.longLongValue ||
-            cachedUsec.intValue != currentUsec.intValue) {
-            return NO;
-        }
-        matched = YES;
-    }
-    NSString *currentSession = current[@"boot_session"];
-    NSString *cachedSession = cached[@"boot_session"];
-    if (currentSession) {
-        if (cachedSession && ![cachedSession isEqualToString:currentSession]) return NO;
-        if (cachedSession) matched = YES;
-    }
-    return matched;
-}
-
 static BOOL ValidSlideFields(const KRWTarget *target,
                              uint64_t slide,
                              uint64_t base) {
@@ -134,151 +44,6 @@ static BOOL ValidSlideFields(const KRWTarget *target,
                                    &expectedBase) &&
         slide && slide < 0x100000000ULL && !(slide & 0x3fff) &&
         base == expectedBase;
-}
-
-static NSDictionary<NSString *, NSNumber *> *KernelLayoutRecord(
-    const KRWKernelLayout *layout) {
-    if (!layout) return nil;
-    return @{
-        @"static_kernel_base": @(layout->staticKernelBase),
-        @"image_size": @(layout->imageSize),
-        @"trace_ring_base": @(layout->traceRingBase),
-        @"trace_ring_counter": @(layout->traceRingCounter),
-        @"scratch_base": @(layout->scratchBase),
-        @"scratch_size": @(layout->scratchSize),
-        @"host_control": @(layout->hostVMInfo64ControlBase),
-        @"host_data": @(layout->hostVMInfo64DataBase),
-        @"host_size": @(layout->hostVMInfo64Size),
-        @"socket_pid_hash": @(layout->socketPIDHashDescriptor),
-        @"socket_aperture_count": @(layout->socketApertureCountPointer),
-        @"socket_aperture_table": @(layout->socketApertureTablePointer),
-        @"socket_debug": @(layout->socketDebug),
-        @"remotecall_lock_return": @(layout->remoteCallTROLockReturn),
-        @"remotecall_spill_from_fp": @(layout->remoteCallTROSpillFromFP),
-        @"remotecall_thread_mutex": @(layout->remoteCallThreadMutexOffset),
-        @"remotecall_thread_ctid": @(layout->remoteCallThreadCtidOffset),
-        @"remotecall_thread_ipc_active":
-            @(layout->remoteCallThreadIPCActiveOffset),
-        @"remotecall_thread_ast": @(layout->remoteCallThreadASTOffset),
-        @"remotecall_task_exc_guard":
-            @(layout->remoteCallTaskExcGuardOffset),
-        @"remotecall_exception_action_size":
-            @(layout->remoteCallExceptionActionSize),
-        @"bulk_control": @(layout->bulkReadControlBase),
-        @"bulk_data": @(layout->bulkReadDataBase),
-        @"ack_control": @(layout->bulkReadAckControlBase),
-        @"ack_data": @(layout->bulkReadAckDataBase),
-        @"ane_generation": @(layout->aneGeneration),
-        @"read_post_link": @(layout->readPostObjectLinkOffset),
-        @"read_low_plane": @(layout->readSinkLowPlane),
-        @"read_high_plane": @(layout->readSinkHighPlane),
-        @"write_low_plane": @(layout->writeLowPlane),
-        @"write_high_plane": @(layout->writeHighPlane),
-    };
-}
-
-static BOOL KernelLayoutValue(NSDictionary *record,
-                              NSString *key,
-                              uint64_t *value) {
-    NSNumber *number = [record[key] isKindOfClass:NSNumber.class] ?
-        record[key] : nil;
-    if (!number) return NO;
-    *value = number.unsignedLongLongValue;
-    return YES;
-}
-
-static BOOL KernelLayoutFromRecord(NSDictionary *record,
-                                   KRWKernelLayout *layout) {
-    if (![record isKindOfClass:NSDictionary.class] || !layout) return NO;
-    memset(layout, 0, sizeof(*layout));
-    uint64_t aneGeneration = 0;
-    uint64_t readPostLink = 0;
-    uint64_t readLowPlane = 0;
-    uint64_t readHighPlane = 0;
-    uint64_t writeLowPlane = 0;
-    uint64_t writeHighPlane = 0;
-    uint64_t remoteSpill = 0;
-    uint64_t remoteMutex = 0;
-    uint64_t remoteCtid = 0;
-    uint64_t remoteIPCActive = 0;
-    uint64_t remoteAST = 0;
-    uint64_t remoteTaskExcGuard = 0;
-    uint64_t remoteActionSize = 0;
-    BOOL loaded =
-        KernelLayoutValue(record, @"static_kernel_base",
-                          &layout->staticKernelBase) &&
-        KernelLayoutValue(record, @"image_size", &layout->imageSize) &&
-        KernelLayoutValue(record, @"trace_ring_base",
-                          &layout->traceRingBase) &&
-        KernelLayoutValue(record, @"trace_ring_counter",
-                          &layout->traceRingCounter) &&
-        KernelLayoutValue(record, @"scratch_base", &layout->scratchBase) &&
-        KernelLayoutValue(record, @"scratch_size", &layout->scratchSize) &&
-        KernelLayoutValue(record, @"host_control",
-                          &layout->hostVMInfo64ControlBase) &&
-        KernelLayoutValue(record, @"host_data",
-                          &layout->hostVMInfo64DataBase) &&
-        KernelLayoutValue(record, @"host_size",
-                          &layout->hostVMInfo64Size) &&
-        KernelLayoutValue(record, @"socket_pid_hash",
-                          &layout->socketPIDHashDescriptor) &&
-        KernelLayoutValue(record, @"socket_aperture_count",
-                          &layout->socketApertureCountPointer) &&
-        KernelLayoutValue(record, @"socket_aperture_table",
-                          &layout->socketApertureTablePointer) &&
-        KernelLayoutValue(record, @"socket_debug", &layout->socketDebug) &&
-        KernelLayoutValue(record, @"remotecall_lock_return",
-                          &layout->remoteCallTROLockReturn) &&
-        KernelLayoutValue(record, @"remotecall_spill_from_fp",
-                          &remoteSpill) &&
-        KernelLayoutValue(record, @"remotecall_thread_mutex",
-                          &remoteMutex) &&
-        KernelLayoutValue(record, @"remotecall_thread_ctid",
-                          &remoteCtid) &&
-        KernelLayoutValue(record, @"remotecall_thread_ipc_active",
-                          &remoteIPCActive) &&
-        KernelLayoutValue(record, @"remotecall_thread_ast",
-                          &remoteAST) &&
-        KernelLayoutValue(record, @"remotecall_task_exc_guard",
-                          &remoteTaskExcGuard) &&
-        KernelLayoutValue(record, @"remotecall_exception_action_size",
-                          &remoteActionSize) &&
-        KernelLayoutValue(record, @"bulk_control",
-                          &layout->bulkReadControlBase) &&
-        KernelLayoutValue(record, @"bulk_data",
-                          &layout->bulkReadDataBase) &&
-        KernelLayoutValue(record, @"ack_control",
-                          &layout->bulkReadAckControlBase) &&
-        KernelLayoutValue(record, @"ack_data",
-                          &layout->bulkReadAckDataBase) &&
-        KernelLayoutValue(record, @"ane_generation", &aneGeneration) &&
-        KernelLayoutValue(record, @"read_post_link", &readPostLink) &&
-        KernelLayoutValue(record, @"read_low_plane", &readLowPlane) &&
-        KernelLayoutValue(record, @"read_high_plane", &readHighPlane) &&
-        KernelLayoutValue(record, @"write_low_plane", &writeLowPlane) &&
-        KernelLayoutValue(record, @"write_high_plane", &writeHighPlane) &&
-        aneGeneration <= UINT32_MAX && readPostLink <= UINT32_MAX &&
-        readLowPlane <= UINT32_MAX && readHighPlane <= UINT32_MAX &&
-        writeLowPlane <= UINT32_MAX && writeHighPlane <= UINT32_MAX &&
-        remoteSpill <= UINT32_MAX && remoteMutex <= UINT32_MAX &&
-        remoteCtid <= UINT32_MAX && remoteIPCActive <= UINT32_MAX &&
-        remoteAST <= UINT32_MAX && remoteTaskExcGuard <= UINT32_MAX &&
-        remoteActionSize <= UINT32_MAX;
-    layout->aneGeneration = (uint32_t)aneGeneration;
-    layout->readPostObjectLinkOffset = (uint32_t)readPostLink;
-    layout->readSinkLowPlane = (uint32_t)readLowPlane;
-    layout->readSinkHighPlane = (uint32_t)readHighPlane;
-    layout->writeLowPlane = (uint32_t)writeLowPlane;
-    layout->writeHighPlane = (uint32_t)writeHighPlane;
-    layout->remoteCallTROSpillFromFP = (uint32_t)remoteSpill;
-    layout->remoteCallThreadMutexOffset = (uint32_t)remoteMutex;
-    layout->remoteCallThreadCtidOffset = (uint32_t)remoteCtid;
-    layout->remoteCallThreadIPCActiveOffset = (uint32_t)remoteIPCActive;
-    layout->remoteCallThreadASTOffset = (uint32_t)remoteAST;
-    layout->remoteCallTaskExcGuardOffset =
-        (uint32_t)remoteTaskExcGuard;
-    layout->remoteCallExceptionActionSize = (uint32_t)remoteActionSize;
-    return loaded;
 }
 
 @interface KRWContext (PrimitiveDispatch)
@@ -332,24 +97,6 @@ static BOOL KRWSocketWrite(KRWContext *context, uint64_t address,
 @property(nonatomic, readwrite, getter=isReady) BOOL ready;
 @property(nonatomic, readwrite, copy) NSString *lastError;
 @end
-
-static void KSLideLogToContext(void *opaque, const char *message) {
-    if (!opaque || !message || !*message) return;
-    @autoreleasepool {
-        KRWContext *context = (__bridge KRWContext *)opaque;
-        NSString *text = [NSString stringWithUTF8String:message];
-        if (!text.length) return;
-        for (NSString *line in [text componentsSeparatedByCharactersInSet:
-                NSCharacterSet.newlineCharacterSet]) {
-            NSString *trimmed = [line stringByTrimmingCharactersInSet:
-                NSCharacterSet.whitespaceAndNewlineCharacterSet];
-            if (trimmed.length) {
-                [context emit:[@"KASLR DISCLOSURE "
-                    stringByAppendingString:trimmed]];
-            }
-        }
-    }
-}
 
 @implementation KRWContext
 
@@ -412,11 +159,6 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         firstObject];
 }
 
-- (NSURL *)slideCacheURL {
-    return [self.documentsURL
-        URLByAppendingPathComponent:@"krw-slide-cache.plist"];
-}
-
 - (NSURL *)kernelcacheCacheURLForMachine:(NSString *)machine
                                     build:(NSString *)build {
     NSURL *caches = [[[NSFileManager defaultManager]
@@ -475,40 +217,6 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         @"KASLR kernelcache downloaded (%llu bytes)",
         size.unsignedLongLongValue]];
     return YES;
-}
-
-- (void)storeSlide:(uint64_t)slide
-               base:(uint64_t)base
-             layout:(const KRWKernelLayout *)layout
-            machine:(NSString *)machine
-              build:(NSString *)build
-            binding:(NSDictionary<NSString *, id> *)binding {
-    if (!binding.count) {
-        [self emit:@"KASLR cache unavailable without a stable boot binding"];
-        return;
-    }
-    NSDictionary *kernelLayout = KernelLayoutRecord(layout);
-    if (!kernelLayout) {
-        [self emit:@"KASLR cache unavailable without a derived kernel layout"];
-        return;
-    }
-    NSMutableDictionary<NSString *, id> *record = [@{
-        @"schema": @4,
-        @"machine": machine,
-        @"build": build,
-        @"slide": @(slide),
-        @"runtime_base": @(base),
-        @"kernel_layout": kernelLayout,
-    } mutableCopy];
-    [record addEntriesFromDictionary:binding];
-    NSURL *url = self.slideCacheURL;
-    NSData *plist = [NSPropertyListSerialization
-        dataWithPropertyList:record
-                      format:NSPropertyListBinaryFormat_v1_0
-                     options:0
-                       error:nil];
-    BOOL durable = plist && DurableWriteData(url, plist);
-    [self emit:durable ? @"KASLR cache saved" : @"KASLR cache save failed"];
 }
 
 - (void)emit:(NSString *)line {
@@ -684,112 +392,70 @@ static void KSLideLogToContext(void *opaque, const char *message) {
                          code:11 error:error];
     }
 
-    NSDictionary<NSString *, id> *binding = CurrentBootBinding();
-    NSDictionary<NSString *, id> *cached =
-        [NSDictionary dictionaryWithContentsOfURL:self.slideCacheURL];
-    uint64_t slide = 0;
-    uint64_t base = 0;
-    BOOL haveSlide = NO;
-    KRWKernelLayout cachedLayout = {0};
-    if ([cached[@"schema"] unsignedIntValue] == 4 &&
-        [cached[@"machine"] isEqualToString:machine] &&
-        [cached[@"build"] isEqualToString:build] &&
-        BootBindingMatches(cached, binding) &&
-        KernelLayoutFromRecord(cached[@"kernel_layout"], &cachedLayout)) {
-        slide = [cached[@"slide"] unsignedLongLongValue];
-        base = [cached[@"runtime_base"] unsignedLongLongValue];
-        if (KRWTargetConfigure(&cachedLayout, hwxCPUSubtype,
-                               &_target, nil) &&
-            ValidSlideFields(&_target, slide, base)) {
-            haveSlide = YES;
-        }
-    }
-    if (haveSlide) {
-        [self emit:@"KASLR and derived target cache accepted"];
-    } else {
-        [self emit:@"KASLR cache miss"];
-    }
-    if (!haveSlide) {
-        const unsigned timeoutSeconds = kKASLRDisclosureTimeoutSeconds;
+    const unsigned timeoutSeconds = kKASLRDisclosureTimeoutSeconds;
+    NSString *kernelcachePath =
+        [self bundledKernelcachePathForMachine:machine build:build];
+    BOOL bundled = kernelcachePath.length != 0;
+    NSURL *cacheURL = [self kernelcacheCacheURLForMachine:machine build:build];
+    BOOL preexistingCache = !bundled &&
+        [NSFileManager.defaultManager fileExistsAtPath:cacheURL.path];
+    if (bundled) [self emit:@"KASLR using bundled exact-build kernelcache"];
 
-        NSString *kernelcachePath =
-            [self bundledKernelcachePathForMachine:machine build:build];
-        BOOL bundled = kernelcachePath.length != 0;
-        NSURL *cacheURL =
-            [self kernelcacheCacheURLForMachine:machine build:build];
-        BOOL preexistingCache = !bundled &&
-            [NSFileManager.defaultManager fileExistsAtPath:cacheURL.path];
-        if (bundled) {
-            [self emit:@"KASLR using bundled exact-build kernelcache"];
-        }
-
-        KSLideStatus status = KSLideStatusError;
-        KSLideResult result = {0};
-        NSString *writableDirectory = self.documentsURL.path;
-        for (NSUInteger attempt = 0; attempt < 2; ++attempt) {
-            if (!bundled) {
-                if (![NSFileManager.defaultManager
-                        fileExistsAtPath:cacheURL.path] &&
-                    ![self downloadKernelcacheToURL:cacheURL
-                                            machine:machine build:build]) {
-                    return [self fail:
-                        @"could not download the exact-build kernelcache"
-                                     code:12 error:error];
-                }
-                kernelcachePath = cacheURL.path;
-                [self emit:preexistingCache ?
-                    @"KASLR using cached exact-build kernelcache" :
-                    @"KASLR exact-build kernelcache ready"];
+    KSLideStatus status = KSLideStatusError;
+    KSLideResult result = {0};
+    NSString *writableDirectory = self.documentsURL.path;
+    for (NSUInteger attempt = 0; attempt < 2; ++attempt) {
+        if (!bundled) {
+            if (![NSFileManager.defaultManager fileExistsAtPath:cacheURL.path] &&
+                ![self downloadKernelcacheToURL:cacheURL
+                                        machine:machine build:build]) {
+                return [self fail:@"could not download the exact-build kernelcache"
+                                 code:12 error:error];
             }
-
-            [self emit:[NSString stringWithFormat:
-                @"KASLR disclosure and target derivation starting "
-                 "(timeout=%u seconds)", timeoutSeconds]];
-            status = kslide_resolve(kernelcachePath.fileSystemRepresentation,
-                writableDirectory.fileSystemRepresentation,
-                timeoutSeconds, KSLideLogToContext, (__bridge void *)self,
-                &result);
-            if (status != KSLideStatusKernelcacheUnavailable || bundled ||
-                !preexistingCache || attempt != 0) {
-                break;
-            }
-            [self emit:@"KASLR cached kernelcache rejected; downloading a fresh copy"];
-            [NSFileManager.defaultManager removeItemAtURL:cacheURL error:nil];
-            preexistingCache = NO;
+            kernelcachePath = cacheURL.path;
+            [self emit:preexistingCache ?
+                @"KASLR using cached exact-build kernelcache" :
+                @"KASLR exact-build kernelcache ready"];
         }
 
-        if (status != KSLideStatusPass) {
-            return [self fail:[NSString stringWithFormat:
-                @"KASLR disclosure did not pass: %s",
-                kslide_last_reason()] code:12 error:error];
-        }
-        slide = result.slide;
-        base = result.runtimeKernelBase;
-        NSString *targetError = nil;
-        if (!KRWTargetConfigure(&result.kernelLayout, hwxCPUSubtype,
-                                &_target,
-                                &targetError)) {
-            return [self fail:[NSString stringWithFormat:
-                @"kernelcache target derivation failed: %@",
-                targetError ?: @"unknown derived target failure"]
-                             code:13 error:error];
-        }
-        if (result.staticKernelBase != _target.staticKernelBase ||
-            !ValidSlideFields(&_target, slide, base)) {
-            return [self fail:@"KASLR fields disagree with the derived target"
-                             code:13 error:error];
-        }
-        [self storeSlide:slide base:base layout:&result.kernelLayout
-                 machine:machine build:build binding:binding];
-        self.slide = slide;
-        self.runtimeKernelBase = base;
-        [self emit:@"KASLR resolved; preparing kernel access"];
+        [self emit:[NSString stringWithFormat:
+            @"KASLR disclosure and target derivation starting "
+             "(timeout=%u seconds)", timeoutSeconds]];
+        status = kslide_resolve(kernelcachePath.fileSystemRepresentation,
+            writableDirectory.fileSystemRepresentation, timeoutSeconds,
+            NULL, NULL, &result);
+        if (status != KSLideStatusKernelcacheUnavailable || bundled ||
+            !preexistingCache || attempt != 0) break;
+
+        [self emit:@"KASLR cached kernelcache rejected; downloading a fresh copy"];
+        [NSFileManager.defaultManager removeItemAtURL:cacheURL error:nil];
+        preexistingCache = NO;
     }
 
-    if (_target.hwxCPUSubtype == 0) {
-        return [self fail:@"runtime target derivation did not complete"
+    if (status != KSLideStatusPass) {
+        return [self fail:[NSString stringWithFormat:
+            @"KASLR disclosure did not pass: %s", kslide_last_reason()]
+                         code:12 error:error];
+    }
+
+    uint64_t slide = result.slide;
+    uint64_t base = result.runtimeKernelBase;
+    NSString *targetError = nil;
+    if (!KRWTargetConfigure(&result.kernelLayout, hwxCPUSubtype,
+                            &_target, &targetError)) {
+        return [self fail:[NSString stringWithFormat:
+            @"kernelcache target derivation failed: %@",
+            targetError ?: @"unknown derived target failure"]
                          code:13 error:error];
     }
+    if (result.staticKernelBase != _target.staticKernelBase ||
+        !ValidSlideFields(&_target, slide, base)) {
+        return [self fail:@"KASLR fields disagree with the derived target"
+                         code:13 error:error];
+    }
+    self.slide = slide;
+    self.runtimeKernelBase = base;
+    [self emit:@"KASLR resolved; preparing kernel access"];
     [self emit:[NSString stringWithFormat:
         @"KRW target derived: ANE subtype %u (%@/%@)",
         hwxCPUSubtype, machine, build]];
