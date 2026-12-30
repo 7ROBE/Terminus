@@ -2,7 +2,6 @@
 #import "demo_target.h"
 #import "krw.h"
 #import "krw_private.h"
-#import "rc_compat.h"
 #import "remotecall.h"
 #import "remotecall/duo_milestone.h"
 #import "remotecall/duo_worker_io.h"
@@ -38,8 +37,9 @@ static BOOL RunDuo(void)
 
 static BOOL RunLegacy(void)
 {
-    if (!rc_compat_init()) {
-        DemoLog(@"legacy compatibility layout is unavailable");
+    const RCDemoLayout *layout = RCDemoCurrentLayout();
+    if (!layout || layout->target != RCDemoTargetLegacy) {
+        DemoLog(@"legacy RemoteCall layout is unavailable");
         return NO;
     }
 
