@@ -76,7 +76,6 @@
 		A20000000000000000000042 /* demo_target.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = demo_target.m; sourceTree = "<group>"; };
 		A20000000000000000000045 /* kaslr_slide.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = kaslr_slide.c; sourceTree = "<group>"; };
 		A20000000000000000000046 /* kaslr_slide.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kaslr_slide.h; sourceTree = "<group>"; };
-		A20000000000000000000047 /* kaslr_log.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kaslr_log.h; sourceTree = "<group>"; };
 		A20000000000000000000048 /* leak.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = leak.c; sourceTree = "<group>"; };
 		A20000000000000000000049 /* leak.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = leak.h; sourceTree = "<group>"; };
 		A2000000000000000000004B /* grabkernel.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = libgrabkernel2/src/grabkernel.m; sourceTree = "<group>"; };
@@ -168,7 +167,6 @@
 				A2000000000000000000005B /* offsets.c */,
 				A20000000000000000000046 /* kaslr_slide.h */,
 				A20000000000000000000045 /* kaslr_slide.c */,
-				A20000000000000000000047 /* kaslr_log.h */,
 				A20000000000000000000049 /* leak.h */,
 				A20000000000000000000048 /* leak.c */,
 			);

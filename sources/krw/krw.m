@@ -233,7 +233,7 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
         [self emit:[NSString stringWithFormat:@"KASLR disclosure and target derivation starting "
                                                "(timeout=%u seconds)",
                                               timeoutSeconds]];
-        status = kslide_resolve(kernelcachePath.fileSystemRepresentation, writableDirectory.fileSystemRepresentation, timeoutSeconds, NULL, NULL, &result);
+        status = kslide_resolve(kernelcachePath.fileSystemRepresentation, writableDirectory.fileSystemRepresentation, timeoutSeconds, &result);
         if (status != KSLideStatusKernelcacheUnavailable || bundled || !preexistingCache || attempt != 0) break;
 
         [self emit:@"KASLR cached kernelcache rejected; downloading a fresh copy"];

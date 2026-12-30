@@ -9,8 +9,6 @@
 extern "C" {
 #endif
 
-typedef void (*KSLideLogCallback)(void* context, const char* message);
-
 typedef enum {
     KSLideStatusPass = 0,
     KSLideStatusNotFound = 1,
@@ -29,7 +27,7 @@ typedef struct {
 // Recover the current boot's slide using the freed-page disclosure. The
 // kernelcache must be the exact release image for the running machine/build;
 // it is checked against kern.uuid or kern.version before any grooming starts.
-KSLideStatus kslide_resolve(const char* kernelcachePath, const char* writableDirectory, unsigned timeoutSeconds, KSLideLogCallback callback, void* callbackContext, KSLideResult* result);
+KSLideStatus kslide_resolve(const char* kernelcachePath, const char* writableDirectory, unsigned timeoutSeconds, KSLideResult* result);
 
 const char* kslide_last_reason(void);
 
