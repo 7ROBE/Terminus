@@ -15,6 +15,9 @@ static void Check(const char *machine, const char *build,
     assert(layout.aneGeneration == generation);
     assert(layout.readPostObjectLinkOffset == link);
     assert(layout.remoteCallThreadMutexOffset == mutex);
+    uint32_t sharedSlide = base == UINT64_C(0xfffffe000700c000) ?
+        (build[2] == 'A' ? 0x644 : 0x640) : 0;
+    assert(layout.remoteCallTaskSharedRegionSlideOffset == sharedSlide);
     assert(krw_offsets_validate(&layout, reason, sizeof(reason)) == 0);
 }
 

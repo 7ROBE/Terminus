@@ -40,6 +40,7 @@ typedef struct {
     uint32_t remoteCallThreadIPCActiveOffset;
     uint32_t remoteCallThreadASTOffset;
     uint32_t remoteCallTaskExcGuardOffset;
+    uint32_t remoteCallTaskSharedRegionSlideOffset;
     uint32_t remoteCallExceptionActionSize;
     uint64_t bulkReadControlBase;
     uint64_t bulkReadDataBase;

@@ -40,45 +40,9 @@ static NSData *HostVMInfo64Copy(NSUInteger calls,
     return [NSData dataWithBytes:&stats length:sizeof(stats)];
 }
 
-static BOOL NativeReadCarrierMatchesTarget(
-    NSData *source,
-    const KRWTarget *target,
-    const KRWHWXNativeReadLayout *layout) {
-    if (!target || !layout || !layout->vectorCapacityRecords) return NO;
-    const uint32_t expectedPlanes[KRWHWXNativeReadMapCount] = {
-        target->readSinkLowPlane, 251,
-        target->readSinkHighPlane, 252,
-    };
-    uint32_t groupSymbol = 0;
-    for (NSUInteger index = 0;
-         index < KRWHWXNativeReadMapCount; ++index) {
-        NSUInteger map = layout->mapFileOffsets[index];
-        if (map > source.length || 0xdc > source.length - map) return NO;
-        uint32_t mapType = KRWRead32(source, map + 0x34);
-        uint32_t family = mapType >> 16;
-        uint32_t mapGroup = KRWRead32(source, map + 0xd8);
-        if (KRWRead32(source, map + 0x24) != 4 ||
-            (family != 6 && family != 8) ||
-            KRWRead32(source, map + 0x64) != expectedPlanes[index] ||
-            KRWRead32(source, map + 0x9c) != 0 ||
-            KRWRead32(source, map + 0xb8) != 0 ||
-            (index && mapGroup != groupSymbol)) {
-            return NO;
-        }
-        groupSymbol = mapGroup;
-    }
-    return YES;
-}
-
-static BOOL PatchNativeReadCarrier(NSData *source,
-                                      NSMutableData *model,
-                                      const KRWTarget *target,
-                                      const KRWHWXNativeReadLayout *layout,
-                                      uint64_t relay,
-                                      uint64_t context) {
-    if (!NativeReadCarrierMatchesTarget(source, target, layout)) {
-        return NO;
-    }
+static BOOL PatchNativeReadCarrier(
+    NSMutableData *model, const KRWHWXNativeReadLayout *layout,
+    uint64_t relay, uint64_t context) {
     uint32_t assignments[KRWHWXNativeReadMapCount] = {
         (uint32_t)relay,
         (uint32_t)context,
@@ -93,90 +57,12 @@ static BOOL PatchNativeReadCarrier(NSData *source,
     return YES;
 }
 
-static BOOL GenericReadCarrierMatchesTarget(
-    NSData *source,
-    const KRWTarget *target,
-    const KRWHWXGenericReadLayout *layout) {
-    if (!source || !target || !layout ||
-        layout->sourceRunLength < KRWHWXGenericReadPromotedMapCount ||
-        !layout->vectorCapacityRecords ||
-        layout->commonInputIndex >= layout->vectorCapacityRecords ||
-        target->readSinkLowPlane == UINT32_MAX ||
-        target->readSinkHighPlane != target->readSinkLowPlane + 1) {
-        return NO;
-    }
-
-    uint32_t promotedSymbols[KRWHWXGenericReadPromotedMapCount] = {0};
-    for (NSUInteger index = 0;
-         index < KRWHWXGenericReadPromotedMapCount; ++index) {
-        NSUInteger map = layout->promotedMapFileOffsets[index];
-        NSUInteger prefixRelocation =
-            layout->promotedPrefixRelocationFileOffsets[index];
-        NSUInteger groupRelocation =
-            layout->promotedGroupRelocationFileOffsets[index];
-        if (map > source.length || 0xdc > source.length - map ||
-            prefixRelocation > source.length ||
-            8 > source.length - prefixRelocation ||
-            groupRelocation > source.length ||
-            8 > source.length - groupRelocation) {
-            return NO;
-        }
-        uint32_t prefixSymbol = KRWRead32(source, map + 0x58);
-        uint32_t groupSymbol = KRWRead32(source, map + 0xd8);
-        uint32_t assignment = KRWRead32(source, map + 0x9c);
-        if (KRWRead32(source, map + 0x24) != 4 ||
-            KRWRead32(source, map + 0x34) != 0x00060001 ||
-            prefixSymbol != groupSymbol || assignment == 0 ||
-            KRWRead32(source, map + 0xb8) != assignment ||
-            KRWRead32(source, prefixRelocation + 4) !=
-                (0x0d000000U | prefixSymbol) ||
-            KRWRead32(source, groupRelocation + 4) !=
-                (0x0d000000U | groupSymbol)) {
-            return NO;
-        }
-        promotedSymbols[index] = groupSymbol;
-    }
-    if (promotedSymbols[0] == promotedSymbols[1] ||
-        promotedSymbols[0] == layout->commonSymbol ||
-        promotedSymbols[1] == layout->commonSymbol) {
-        return NO;
-    }
-
-    const uint32_t expectedTypes[KRWHWXGenericReadCommonMapCount] = {
-        0x00080002, 0x00080001,
-    };
-    uint32_t commonLowPlane = 0;
-    for (NSUInteger index = 0;
-         index < KRWHWXGenericReadCommonMapCount; ++index) {
-        NSUInteger map = layout->commonMapFileOffsets[index];
-        if (map > source.length || 0xdc > source.length - map ||
-            KRWRead32(source, map + 0x24) != 4 ||
-            KRWRead32(source, map + 0x34) != expectedTypes[index] ||
-            KRWRead32(source, map + 0x58) != layout->commonSymbol ||
-            KRWRead32(source, map + 0xd8) != layout->commonSymbol ||
-            KRWRead32(source, map + 0xb8) != 0) {
-            return NO;
-        }
-        uint32_t plane = KRWRead32(source, map + 0x64);
-        if (index == 0) {
-            commonLowPlane = plane;
-        } else if (commonLowPlane == UINT32_MAX ||
-                   plane != commonLowPlane + 1) {
-            return NO;
-        }
-    }
-    return YES;
-}
-
 static BOOL PatchGenericReadCarrier(
-    NSData *source,
     NSMutableData *model,
     const KRWTarget *target,
     const KRWHWXGenericReadLayout *layout,
     uint64_t relay,
     uint64_t context) {
-    if (!GenericReadCarrierMatchesTarget(source, target, layout)) return NO;
-
     const uint32_t promotedPlanes[KRWHWXGenericReadPromotedMapCount] = {
         target->readSinkLowPlane, target->readSinkHighPlane,
     };
@@ -365,15 +251,10 @@ static BOOL RelayBytesEqual(NSData *left, NSData *right,
     if (![self prepareReadContextForTarget:address error:error]) return NO;
     const BOOL nativeReadCarrier =
         UsesNativeReadCarrier(&_target);
-    if ((nativeReadCarrier &&
-         (!_nativeReadLayoutReady ||
-          !NativeReadCarrierMatchesTarget(
-              _readTemplate, &_target, &_nativeReadLayout))) ||
-        (!nativeReadCarrier &&
-         (!_genericReadLayoutReady ||
-          !GenericReadCarrierMatchesTarget(
-              _readTemplate, &_target, &_genericReadLayout)))) {
-        return [self fail:@"read template scalar mismatch" code:32 error:error];
+    if ((nativeReadCarrier && !_nativeReadLayoutReady) ||
+        (!nativeReadCarrier && !_genericReadLayoutReady)) {
+        return [self fail:@"read template layout is unavailable"
+                         code:32 error:error];
     }
 
     uint64_t relay = 0;
@@ -408,16 +289,13 @@ static BOOL RelayBytesEqual(NSData *left, NSData *right,
     NSMutableData *model = [_readTemplate mutableCopy];
     BOOL patched = NO;
     if (nativeReadCarrier) {
-        // The exact-build carrier must keep four m00 records adjacent. The
-        // target match above also rejects the unsafe immediate-frame
-        // 87/88/103/104 layout.
         patched = PatchNativeReadCarrier(
-            _readTemplate, model, &_target, &_nativeReadLayout,
-            forgedReadSink, self.scratchAddress);
+            model, &_nativeReadLayout, forgedReadSink,
+            self.scratchAddress);
     } else {
         patched = PatchGenericReadCarrier(
-            _readTemplate, model, &_target, &_genericReadLayout,
-            forgedReadSink, self.scratchAddress);
+            model, &_target, &_genericReadLayout, forgedReadSink,
+            self.scratchAddress);
     }
     if (!patched) return [self fail:@"read model patch failed" code:34 error:error];
 

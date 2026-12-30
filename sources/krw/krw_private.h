@@ -31,6 +31,7 @@ typedef struct {
     uint32_t threadIPCActiveOffset;
     uint32_t threadASTOffset;
     uint32_t taskExcGuardOffset;
+    uint32_t taskSharedRegionSlideOffset;
     uint32_t exceptionActionSize;
 } KRWRemoteCallStackLayout;
 

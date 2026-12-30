@@ -48,6 +48,8 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout *layout) {
             context->_target.remoteCallThreadIPCActiveOffset == 0 ||
             context->_target.remoteCallThreadASTOffset == 0 ||
             context->_target.remoteCallTaskExcGuardOffset == 0 ||
+            ((context->_target.staticKernelBase >> 40) != 0xffffff &&
+             context->_target.remoteCallTaskSharedRegionSlideOffset == 0) ||
             context->_target.remoteCallExceptionActionSize == 0 ||
             __builtin_add_overflow(
                 context->_target.remoteCallTROLockReturn,
@@ -56,14 +58,20 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout *layout) {
                 @"resolved RemoteCall stack layout is unavailable");
         }
         *layout = (KRWRemoteCallStackLayout){
-            runtime,
-            spill,
-            context->_target.remoteCallThreadMutexOffset,
-            context->_target.remoteCallThreadCtidOffset,
-            context->_target.remoteCallThreadIPCActiveOffset,
-            context->_target.remoteCallThreadASTOffset,
-            context->_target.remoteCallTaskExcGuardOffset,
-            context->_target.remoteCallExceptionActionSize,
+            .lockReturn = runtime,
+            .spillFromFP = spill,
+            .threadMutexOffset =
+                context->_target.remoteCallThreadMutexOffset,
+            .threadCtidOffset = context->_target.remoteCallThreadCtidOffset,
+            .threadIPCActiveOffset =
+                context->_target.remoteCallThreadIPCActiveOffset,
+            .threadASTOffset = context->_target.remoteCallThreadASTOffset,
+            .taskExcGuardOffset =
+                context->_target.remoteCallTaskExcGuardOffset,
+            .taskSharedRegionSlideOffset =
+                context->_target.remoteCallTaskSharedRegionSlideOffset,
+            .exceptionActionSize =
+                context->_target.remoteCallExceptionActionSize,
         };
         KRWAPIClearError();
         return KRWStatusOK;

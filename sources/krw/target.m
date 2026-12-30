@@ -290,6 +290,8 @@ BOOL KRWTargetConfigure(const KRWKernelLayout *layout,
         layout->remoteCallThreadASTOffset;
     configured.remoteCallTaskExcGuardOffset =
         layout->remoteCallTaskExcGuardOffset;
+    configured.remoteCallTaskSharedRegionSlideOffset =
+        layout->remoteCallTaskSharedRegionSlideOffset;
     configured.remoteCallExceptionActionSize =
         layout->remoteCallExceptionActionSize;
     configured.bulkReadControlBase = layout->bulkReadControlBase;

@@ -345,6 +345,12 @@ int krw_offsets_validate(const KRWKernelLayout *layout,
             layout->socketApertureCountPointer + 8) {
         return Fail(reason, reasonSize, "offset relationships are invalid");
     }
+    const bool va42 = (layout->staticKernelBase >> 40) == 0xfffffe;
+    if ((va42 && layout->remoteCallTaskSharedRegionSlideOffset != 0x640 &&
+         layout->remoteCallTaskSharedRegionSlideOffset != 0x644) ||
+        (!va42 && layout->remoteCallTaskSharedRegionSlideOffset != 0)) {
+        return Fail(reason, reasonSize, "RemoteCall task offset is invalid");
+    }
 
     const bool legacy = layout->readPostObjectLinkOffset == 0 &&
         layout->readSinkLowPlane == 235 &&
@@ -437,6 +443,10 @@ int krw_offsets_find(const char *machine, const char *build,
     layout->socketApertureTablePointer = row->socketApertureCount + 8;
     layout->socketDebug = row->socketDebug;
     layout->remoteCallTROLockReturn = row->remoteLockReturn;
+    if (row->vaBits == 42) {
+        layout->remoteCallTaskSharedRegionSlideOffset =
+            strncmp(row->build, "24A", 3) == 0 ? 0x644 : 0x640;
+    }
     layout->aneGeneration = row->aneGeneration;
     if (row->geometry == KRWGeometryRedirect) {
         layout->readPostObjectLinkOffset = 0x2710;

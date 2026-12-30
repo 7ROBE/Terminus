@@ -9,11 +9,10 @@ typedef NS_ENUM(NSUInteger, RCDemoTarget) {
     RCDemoTargetDuo,
 };
 
-// One live RemoteCall layout. The resolver starts from the exact kernel's
-// PID-hash descriptor, locates this process and its task, then proves the
-// thread, thread_ro, and IPC relationships with kernel reads. Offsets are
-// byte distances from the object named by each field. The object is valid for
-// this process and boot only; no machine or build value selects it.
+// One live RemoteCall layout. The selected machine/build row supplies byte
+// offsets. Before use, the resolver follows the current proc, task, thread,
+// thread_ro, and IPC objects and proves their ownership relationships. Live
+// addresses remain valid only for this process and boot.
 typedef struct {
     RCDemoTarget target;
     uint32_t kernel_va_bits;

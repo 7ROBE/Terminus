@@ -176,46 +176,8 @@ static BOOL UsesH12Carrier(const KRWTarget *target) {
         !_zeroMapLayoutReady ||
         _zeroMapLayout.pairCount != _target.zeroMapCount ||
         _target.zeroMapCount == 0 || _target.zeroMapCount > 2) {
-        return [self fail:@"zero64 template scalar mismatch" code:23 error:error];
-    }
-    for (uint32_t i = 0; i < _target.zeroMapCount; ++i) {
-        NSUInteger low = _zeroMapLayout.lowMapFileOffsets[i];
-        NSUInteger high = _zeroMapLayout.highMapFileOffsets[i];
-        if (KRWRead32(_zeroTemplate, low + 0x34) != 0x00080002 ||
-            KRWRead32(_zeroTemplate, high + 0x34) != 0x00080001 ||
-            KRWRead32(_zeroTemplate, low + 0x64) != 105 ||
-            KRWRead32(_zeroTemplate, high + 0x64) != 106 ||
-            KRWRead32(_zeroTemplate, low + 0xb8) != 0 ||
-            KRWRead32(_zeroTemplate, high + 0xb8) != 0) {
-            return [self fail:@"zero64 template scalar mismatch"
-                              code:23 error:error];
-        }
-    }
-    if (_target.zeroMapCount == 2) {
-        for (NSUInteger i = 0; i < 2; ++i) {
-            NSUInteger descriptor = _zeroMapLayout.descriptorFileOffsets[i];
-            if (KRWRead32(_zeroTemplate, descriptor + 0x24) != 4 ||
-                KRWRead32(_zeroTemplate, descriptor + 0x2c) != 2 ||
-                KRWRead32(_zeroTemplate, descriptor + 0x34) != 0x00010004) {
-                return [self fail:@"zero64 redirect descriptor mismatch"
-                                  code:23 error:error];
-            }
-            const NSUInteger low =
-                _zeroMapLayout.redirectLowMapFileOffsets[i];
-            const NSUInteger high =
-                _zeroMapLayout.redirectHighMapFileOffsets[i];
-            if (KRWRead32(_zeroTemplate, low + 0x34) != 0x00060001 ||
-                KRWRead32(_zeroTemplate, high + 0x34) != 0x00070002 ||
-                KRWRead32(_zeroTemplate, low + 0x64) != 103 ||
-                KRWRead32(_zeroTemplate, high + 0x64) != 104 ||
-                KRWRead32(_zeroTemplate, low + 0x9c) != 0 ||
-                KRWRead32(_zeroTemplate, high + 0x9c) != 0 ||
-                KRWRead32(_zeroTemplate, low + 0xb8) != 0 ||
-                KRWRead32(_zeroTemplate, high + 0xb8) != 0) {
-                return [self fail:@"zero64 redirect map mismatch"
-                                  code:23 error:error];
-            }
-        }
+        return [self fail:@"zero64 template layout is unavailable"
+                         code:23 error:error];
     }
     uint64_t encoded = 0;
     if (__builtin_add_overflow(address, 0x80ULL, &encoded)) {
