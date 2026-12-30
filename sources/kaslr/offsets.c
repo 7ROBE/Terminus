@@ -74,6 +74,12 @@ static const KRWOffsetRow kOffsets[] = {
      0xfffffff00a1fe5b4ULL, 39, 11, KRWGeometryRedirect, KRWRemote438},
     {"iPhone14,3", "24A446", 0x3f40000, 0xfffffff00af0c280ULL, 0xfffffff00af21280ULL, 0xfffffff00acec0f0ULL, 0xfffffff00ad7a650ULL, 0xfffffff00adb41f8ULL, 0xfffffff007c63530ULL, 0xfffffff00ad743b8ULL,
      0xfffffff00a1fe5b4ULL, 39, 11, KRWGeometryRedirect, KRWRemote438},
+    // iPhone14,4 and iPhone14,5 on 24A446 ship the same kernelcache.release.iphone14
+    // (21,124,088 bytes, CRC32 c9b48fde) as iPhone14,2/iPhone14,3.
+    {"iPhone14,4", "24A446", 0x3f40000, 0xfffffff00af0c280ULL, 0xfffffff00af21280ULL, 0xfffffff00acec0f0ULL, 0xfffffff00ad7a650ULL, 0xfffffff00adb41f8ULL, 0xfffffff007c63530ULL, 0xfffffff00ad743b8ULL,
+     0xfffffff00a1fe5b4ULL, 39, 11, KRWGeometryRedirect, KRWRemote438},
+    {"iPhone14,5", "24A446", 0x3f40000, 0xfffffff00af0c280ULL, 0xfffffff00af21280ULL, 0xfffffff00acec0f0ULL, 0xfffffff00ad7a650ULL, 0xfffffff00adb41f8ULL, 0xfffffff007c63530ULL, 0xfffffff00ad743b8ULL,
+     0xfffffff00a1fe5b4ULL, 39, 11, KRWGeometryRedirect, KRWRemote438},
     {"iPhone14,4", "24B119", 0x3f80000, 0xfffffff00af4cdd0ULL, 0xfffffff00af61dd0ULL, 0xfffffff00ad2c0f0ULL, 0xfffffff00adba650ULL, 0xfffffff00adf42d8ULL, 0xfffffff007c6f678ULL, 0xfffffff00adb4478ULL,
      0xfffffff00a23e85cULL, 39, 11, KRWGeometryLegacy, KRWRemote438},
     {"iPhone14,5", "24B156", 0x3f80000, 0xfffffff00af4cdd0ULL, 0xfffffff00af61dd0ULL, 0xfffffff00ad2c0f0ULL, 0xfffffff00adba650ULL, 0xfffffff00adf42d8ULL, 0xfffffff007c6f678ULL, 0xfffffff00adb4478ULL,

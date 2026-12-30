@@ -21,7 +21,7 @@ before the first ANE model load.
 Supported rows are grouped by build:
 
 - `24A437`: iPhone13,1, iPhone14,3, iPhone16,2, iPhone17,1
-- `24A446`: iPad14,5; iPhone12,8; iPhone13,1/3/4; iPhone14,2/3/7;
+- `24A446`: iPad14,5; iPhone12,8; iPhone13,1/3/4; iPhone14,2/3/4/5/7;
   iPhone15,2/4; iPhone16,1/2; iPhone17,1/3/5; iPhone18,1/2/4;
   iPhone19,2/3
 - `24A94232` and `24A94425`: iPhone19,4
