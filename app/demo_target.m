@@ -208,7 +208,6 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.task_shared_region_slide = stack.taskSharedRegionSlideOffset;
     layout.exception_action_size = stack.exceptionActionSize;
     layout.kernel_va_bits = (info.kernelBase >> 40) == 0xffffff ? 39 : 42;
-    layout.target = layout.kernel_va_bits == 42 ? RCDemoTargetDuo : RCDemoTargetLegacy;
     layout.proc_pid = RCProcPIDOffset;
     layout.proc_name = layout.kernel_va_bits == 42 ? 0x56d : 0x55c;
     layout.proc_ro = RCProcROOffset;
@@ -238,7 +237,7 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.ipc_port_kobject = RCIPCPortKobjectOffset;
     uint64_t selfProc = 0;
     if (!RCResolveProc(&layout, getpid(), &selfProc) || !RCResolveTask(&layout, selfProc, &layout.self_task) || !RCResolveIPC(&layout) ||
-        (layout.target == RCDemoTargetDuo && !RCResolveSharedCacheSlide(&layout))) {
+        (layout.kernel_va_bits == 42 && !RCResolveSharedCacheSlide(&layout))) {
         memset(&gLayout, 0, sizeof(gLayout));
         gLayoutReady = NO;
         return RCFail(error, @"live kernel object validation failed");
@@ -246,10 +245,6 @@ BOOL RCDemoResolveTarget(NSString** error) {
     gLayout = layout;
     gLayoutReady = YES;
     return YES;
-}
-
-RCDemoTarget RCDemoCurrentTarget(void) {
-    return gLayoutReady ? gLayout.target : RCDemoTargetUnsupported;
 }
 
 const RCDemoLayout* RCDemoCurrentLayout(void) {

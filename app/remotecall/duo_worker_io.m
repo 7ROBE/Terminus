@@ -1,6 +1,5 @@
 #import "duo_worker_io.h"
 #import "demo_target.h"
-#import "duo_milestone.h"
 #import "krw_private.h"
 #import "layout.h"
 
@@ -101,7 +100,7 @@ static BOOL RCIOStatus(int status, NSError** error, NSString* operation) {
 }
 
 BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO* io, NSError** error) {
-    if (!io || io->state || !krw_duo_remotecall_milestone_is_supported() || !krw_is_ready()) {
+    if (!io || io->state || !RCDemoCurrentLayout() || !krw_is_ready()) {
         if (error) *error = RCIOError(4, @"RemoteCall KRW layout is not ready");
         return NO;
     }
@@ -112,12 +111,7 @@ BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO* io, NSError** error) {
         return NO;
     }
     state->status = KRWStatusInvalidArgument;
-    KRWInfo info = krw_info();
-    *io = (RCDuoWorkerIO){
-        .state = state,
-        .slide = info.kernelSlide,
-        .base = info.kernelBase,
-    };
+    io->state = state;
     return YES;
 }
 
@@ -156,7 +150,6 @@ BOOL RCDuoWorkerIOTROFinish(RCDuoWorkerIO* io, RCDuoTROResult* result, NSError**
     RCIOSnapshot(state, &status, result, NULL);
     io->pendingScript = 0;
     io->postWakeScript = (result->flags & RCDuoTROResultPostWakeArmed) != 0;
-    io->terminalScriptQuiesced = !io->postWakeScript && (result->flags & RCDuoTROResultQuiesced) != 0;
     if (status != KRWStatusOK && error) {
         *error = RCIOError(14, [NSString stringWithFormat:@"TRO worker failed at phase %u", result->phase]);
     }
@@ -194,7 +187,6 @@ BOOL RCDuoWorkerIOTRORestore(RCDuoWorkerIO* io, NSError** error) {
     RCIOSnapshot(state, &status, &result, NULL);
     BOOL passed = status == KRWStatusOK && result.phase == 9 && (result.flags & (RCDuoTROResultRestored | RCDuoTROResultQuiesced)) == (RCDuoTROResultRestored | RCDuoTROResultQuiesced);
     if (passed) {
-        io->terminalScriptQuiesced = 1;
         io->postWakeScript = 0;
         io->postWakeTriggered = 0;
     } else if (error) {

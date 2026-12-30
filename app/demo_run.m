@@ -3,7 +3,6 @@
 #import "krw.h"
 #import "krw_private.h"
 #import "remotecall/duo_milestone.h"
-#import "remotecall/duo_worker_io.h"
 
 #import <mach-o/loader.h>
 
@@ -12,17 +11,10 @@ static void DemoLog(NSString* line) {
 }
 
 static BOOL RunRemoteCall(void) {
-    RCDuoWorkerIO io = {0};
     NSError* error = nil;
-    BOOL attached = RCDuoWorkerIOConnect(&io, &error) && krw_duo_attach_worker_io(&io, &error);
-    BOOL passed = attached && krw_duo_remote_call(^(NSString* line) {
+    BOOL passed = krw_duo_remote_call(^(NSString* line) {
       DemoLog(line);
     }, &error);
-    if (attached) krw_duo_detach_worker_io();
-    if (io.state && !krw_duo_worker_io_quarantined()) {
-        krw_transport_quiesce(180000);
-        RCDuoWorkerIOClose(&io);
-    }
     if (!passed) DemoLog([NSString stringWithFormat:@"RemoteCall failed: %@", error.localizedDescription ?: @"unknown error"]);
     return passed;
 }
@@ -56,14 +48,6 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
       NSString* error = nil;
       if (!RCDemoResolveTarget(&error)) {
           DemoLog([NSString stringWithFormat:@"RemoteCall layout resolution failed: %@", error ?: @"unknown error"]);
-          krw_deinit();
-          finish(NO);
-          return;
-      }
-
-      RCDemoTarget target = RCDemoCurrentTarget();
-      if (target == RCDemoTargetUnsupported) {
-          DemoLog(@"RemoteCall target is unsupported");
           krw_deinit();
           finish(NO);
           return;

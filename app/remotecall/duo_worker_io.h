@@ -3,12 +3,9 @@
 
 typedef struct {
     void* state;
-    uint32_t terminalScriptQuiesced;
     uint32_t pendingScript;
     uint32_t postWakeScript;
     uint32_t postWakeTriggered;
-    uint64_t slide;
-    uint64_t base;
 } RCDuoWorkerIO;
 
 typedef struct {

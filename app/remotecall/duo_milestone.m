@@ -1,5 +1,6 @@
 #import "duo_milestone.h"
 
+#import "duo_worker_io.h"
 #import "krw_private.h"
 #import "layout.h"
 
@@ -15,12 +16,6 @@
 #import <stdarg.h>
 #import <stdatomic.h>
 #import <unistd.h>
-
-/* Present in libSystem on iOS, but intentionally omitted from the public SDK. */
-extern kern_return_t mach_vm_allocate(vm_map_t, mach_vm_address_t*, mach_vm_size_t, int);
-extern kern_return_t mach_vm_deallocate(vm_map_t, mach_vm_address_t, mach_vm_size_t);
-extern kern_return_t mach_vm_write(vm_map_t, mach_vm_address_t, vm_offset_t, mach_msg_type_number_t);
-extern kern_return_t mach_vm_read_overwrite(vm_map_t, mach_vm_address_t, mach_vm_size_t, mach_vm_address_t, mach_vm_size_t*);
 
 static NSString* const KRWDuoRCErrorDomain = @"com.0xjohnny.krw.duo-rc";
 
@@ -68,26 +63,12 @@ typedef struct __attribute__((packed)) {
     RCDuoThreadState state;
 } RCDuoExceptionReply;
 
-typedef struct __attribute__((packed)) {
-    mach_msg_header_t head;
-    mach_msg_body_t body;
-    mach_msg_port_descriptor_t thread;
-    mach_msg_port_descriptor_t task;
-    uint64_t ndr;
-    uint32_t exception;
-    uint32_t codeCount;
-    uint64_t code[2];
-    uint64_t padding[2];
-} RCDuoDefaultExceptionMessage;
-
 _Static_assert(sizeof(RCDuoThreadState) == 0x110, "unexpected ARM_THREAD_STATE64 layout");
 _Static_assert(sizeof(RCDuoExceptionMessage) == 0x160, "unexpected exception message layout");
 _Static_assert(sizeof(RCDuoExceptionReply) == 0x13c, "unexpected exception reply layout");
-_Static_assert(offsetof(RCDuoDefaultExceptionMessage, code) == 0x44, "unexpected mach_exception_raise request layout");
-_Static_assert(sizeof(RCDuoDefaultExceptionMessage) == 0x64, "unexpected mach_exception_raise request size");
 static _Atomic int gRCDuoHelperExited;
 static _Atomic int gRCDuoHelperResult;
-static RCDuoWorkerIO* gRCDuoWorkerIO;
+static RCDuoWorkerIO gRCDuoWorkerIO;
 static BOOL gRCDuoWorkerIOQuarantined;
 
 static void RCLog(krw_log_block_t logger, NSString* format, ...);
@@ -180,10 +161,6 @@ static BOOL RCDuoIssueMutexWake(RCDuoMutexWakeContext* context, BOOL* wakeThread
     return YES;
 }
 
-BOOL krw_duo_remotecall_milestone_is_supported(void) {
-    return KRWDuoRemoteCallOffsetsForCurrentTarget() != NULL;
-}
-
 static void RCLog(krw_log_block_t logger, NSString* format, ...) {
     va_list args;
     va_start(args, format);
@@ -195,24 +172,6 @@ static void RCLog(krw_log_block_t logger, NSString* format, ...) {
 
 static NSError* RCError(NSInteger code, NSString* message) {
     return [NSError errorWithDomain:KRWDuoRCErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : message}];
-}
-
-BOOL krw_duo_attach_worker_io(RCDuoWorkerIO* io, NSError** error) {
-    if (!io || !io->state || !krw_is_ready() || !krw_duo_remotecall_milestone_is_supported()) {
-        if (error) *error = RCError(69, @"worker I/O is not connected");
-        return NO;
-    }
-    KRWInfo info = krw_info();
-    if (io->slide != info.kernelSlide || io->base != info.kernelBase || gRCDuoWorkerIO != NULL) {
-        if (error) *error = RCError(70, @"worker I/O boot identity mismatched or already attached");
-        return NO;
-    }
-    gRCDuoWorkerIO = io;
-    return YES;
-}
-
-void krw_duo_detach_worker_io(void) {
-    gRCDuoWorkerIO = NULL;
 }
 
 BOOL krw_duo_worker_io_quarantined(void) {
@@ -547,7 +506,7 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
         .flavor = flavor,
     };
     if (postWake) plan.postWake = *postWake;
-    if (!RCDuoWorkerIOTROBegin(gRCDuoWorkerIO, &plan, error)) goto cleanup;
+    if (!RCDuoWorkerIOTROBegin(&gRCDuoWorkerIO, &plan, error)) goto cleanup;
     kr = thread_resume(helperMach);
     if (kr != KERN_SUCCESS) {
         if (error) *error = RCError(50, [NSString stringWithFormat:@"TRO helper thread_resume failed: 0x%x", kr]);
@@ -555,7 +514,7 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
     }
     helperResumed = YES;
     RCDuoTROResult workerResult = {0};
-    BOOL scriptPassed = RCDuoWorkerIOTROFinish(gRCDuoWorkerIO, &workerResult, error);
+    BOOL scriptPassed = RCDuoWorkerIOTROFinish(&gRCDuoWorkerIO, &workerResult, error);
     BOOL ownerless = (workerResult.flags & RCDuoTROResultOwnerless) != 0;
     BOOL quiesced = (workerResult.flags & RCDuoTROResultQuiesced) != 0;
     if (!ownerless || !quiesced) goto cleanup;
@@ -599,7 +558,7 @@ static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro
     if (!scriptPassed) {
         goto cleanup;
     }
-    if (postWake && !RCDuoWorkerIOTROTrigger(gRCDuoWorkerIO, error)) {
+    if (postWake && !RCDuoWorkerIOTROTrigger(&gRCDuoWorkerIO, error)) {
         goto cleanup;
     }
     success = YES;
@@ -805,7 +764,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         if (error) *error = RCError(2, @"a previous RemoteCall retained unsafe kernel state; reboot required");
         return NO;
     }
-    if (!krw_duo_remotecall_milestone_is_supported()) {
+    if (!RCDemoCurrentLayout()) {
         if (error) *error = RCError(1, @"RemoteCall requires a resolved layout");
         return NO;
     }
@@ -821,7 +780,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     // The controller and worker must use the same boot addresses. Require the
     // authenticated live worker here so each read, write, and quiesce in this
     // call reaches the worker session selected during its initialization.
-    if (!gRCDuoWorkerIO || !gRCDuoWorkerIO->state || gRCDuoWorkerIO->pendingScript || gRCDuoWorkerIO->slide != info.kernelSlide || gRCDuoWorkerIO->base != info.kernelBase) {
+    if (!gRCDuoWorkerIO.state || gRCDuoWorkerIO.pendingScript) {
         if (error) *error = RCError(68, @"RemoteCall requires an authenticated worker I/O session on this boot");
         return NO;
     }
@@ -1031,7 +990,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
             65, [NSString stringWithFormat:@"first trap was not the injected EXC_GUARD: exception=%u code=0x%016llx", firstException.exception, firstException.codeCount ? firstException.code[0] : 0]);
         goto cleanup;
     }
-    if (!RCDuoWorkerIOTRORestore(gRCDuoWorkerIO, &operationError)) goto cleanup;
+    if (!RCDuoWorkerIOTRORestore(&gRCDuoWorkerIO, &operationError)) goto cleanup;
     postWakeRestored = YES;
     guardFieldsPatched = NO;
     injectionPatched = NO;
@@ -1207,9 +1166,9 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     success = YES;
 
 cleanup:
-    if (gRCDuoWorkerIO && gRCDuoWorkerIO->postWakeScript && !postWakeRestored) {
+    if (gRCDuoWorkerIO.postWakeScript && !postWakeRestored) {
         NSError* restoreError = nil;
-        if (RCDuoWorkerIOTRORestore(gRCDuoWorkerIO, &restoreError)) {
+        if (RCDuoWorkerIOTRORestore(&gRCDuoWorkerIO, &restoreError)) {
             postWakeRestored = YES;
             injectionPatched = NO;
             guardFieldsPatched = NO;
@@ -1301,5 +1260,15 @@ cleanup:
 }
 
 BOOL krw_duo_remote_call(krw_log_block_t logger, NSError** error) {
-    return RCRunDuoRemoteCall(logger, error);
+    if (gRCDuoWorkerIO.state || !RCDuoWorkerIOConnect(&gRCDuoWorkerIO, error)) return NO;
+    BOOL passed = RCRunDuoRemoteCall(logger, error);
+    if (!gRCDuoWorkerIOQuarantined) {
+        if (krw_transport_quiesce(180000) == KRWStatusOK) RCDuoWorkerIOClose(&gRCDuoWorkerIO);
+        if (gRCDuoWorkerIO.state) {
+            gRCDuoWorkerIOQuarantined = YES;
+            if (error && !*error) *error = RCError(171, @"RemoteCall worker cleanup failed; reboot required");
+            passed = NO;
+        }
+    }
+    return passed;
 }

@@ -3,18 +3,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef NS_ENUM(NSUInteger, RCDemoTarget) {
-    RCDemoTargetUnsupported,
-    RCDemoTargetLegacy,
-    RCDemoTargetDuo,
-};
-
 // One live RemoteCall layout. The selected machine/build row supplies byte
 // offsets. Before use, the resolver follows the current proc, task, thread,
 // thread_ro, and IPC objects and proves their ownership relationships. Live
 // addresses remain valid only for this process and boot.
 typedef struct {
-    RCDemoTarget target;
     uint32_t kernel_va_bits;
     uint64_t pid_hash_descriptor;
     uint64_t tro_lock_return;
@@ -60,7 +53,6 @@ typedef struct {
 /// Resolves and validates the current boot's RemoteCall layout. KRW must be
 /// active. The stable socket carrier is used when available.
 FOUNDATION_EXPORT BOOL RCDemoResolveTarget(NSString* _Nullable* _Nullable error);
-FOUNDATION_EXPORT RCDemoTarget RCDemoCurrentTarget(void);
 FOUNDATION_EXPORT const RCDemoLayout* _Nullable RCDemoCurrentLayout(void);
 
 /// Converts one raw kernel pointer using the active 39-bit or 42-bit layout.
