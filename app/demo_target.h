@@ -38,8 +38,6 @@ typedef struct {
     uint32_t thread_options;
     uint32_t thread_machine_flags;
     uint32_t thread_machine_kstackptr;
-    uint32_t thread_rop_pid;
-    uint32_t thread_jop_pid;
     uint32_t thread_mutex_lck_mtx_data;
     uint32_t thread_ctid;
     uint32_t thread_mach_exc_os_reason;

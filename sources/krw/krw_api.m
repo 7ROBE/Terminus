@@ -100,14 +100,14 @@ int krw_init(krw_log_block_t logger) {
 
         NSError* error = nil;
         if (![gContext initializeWithError:&error]) {
-            return KRWAPIFailInitialization(KRWStatusPrimitiveFailed, error.localizedDescription ?: gContext.lastError);
+            return KRWAPIFailInitialization(KRWStatusPrimitiveFailed, error.localizedDescription ?: @"KRW initialization failed");
         }
         if (!gContext.ready) {
             return KRWAPIFailInitialization(KRWStatusNotReady, @"KRW initialization returned not-ready");
         }
 
         if (![gContext activatePrimitiveWithError:&error]) {
-            NSString* message = error.localizedDescription ?: gContext.lastError ?: @"KRW primitive activation failed";
+            NSString* message = error.localizedDescription ?: @"KRW primitive activation failed";
             return KRWAPIFailInitialization(KRWStatusPrimitiveFailed, message);
         }
 
@@ -137,7 +137,7 @@ int krw_kreadbuf(uint64_t address, void* output, size_t size) {
 
         NSError* error = nil;
         if (![gContext readAtAddress:address output:output size:size error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kreadbuf %@ failed: %@", KRWHex64(address), error.localizedDescription ?: gContext.lastError]);
+            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kreadbuf %@ failed: %@", KRWHex64(address), error.localizedDescription ?: @"unknown error"]);
         }
         KRWAPIClearError();
         return KRWStatusOK;
@@ -151,7 +151,7 @@ int krw_kwritebuf(uint64_t address, const void* input, size_t size) {
 
         NSError* error = nil;
         if (![gContext writeAtAddress:address input:input size:size error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwritebuf %@ failed: %@", KRWHex64(address), error.localizedDescription ?: gContext.lastError]);
+            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwritebuf %@ failed: %@", KRWHex64(address), error.localizedDescription ?: @"unknown error"]);
         }
         KRWAPIClearError();
         return KRWStatusOK;

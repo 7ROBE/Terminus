@@ -250,8 +250,6 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.thread_options = 0xc8;
     layout.thread_machine_flags = 0x100;
     layout.thread_machine_kstackptr = 0x150;
-    layout.thread_rop_pid = layout.kernel_va_bits == 42 ? 0x1d0 : 0;
-    layout.thread_jop_pid = layout.thread_rop_pid ? 0x1d8 : 0;
     layout.thread_mach_exc_os_reason = layout.thread_task_threads - 0x50;
     layout.thread_mach_exc_type = layout.thread_mach_exc_os_reason + 4;
     layout.thread_mach_exc_code = layout.thread_mach_exc_os_reason + 8;

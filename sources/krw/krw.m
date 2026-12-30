@@ -45,7 +45,6 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
 @property(nonatomic, readwrite) uint64_t runtimeKernelBase;
 @property(nonatomic, readwrite) uint64_t scratchAddress;
 @property(nonatomic, readwrite, getter=isReady) BOOL ready;
-@property(nonatomic, readwrite, copy) NSString* lastError;
 @end
 
 @implementation KRWContext
@@ -58,7 +57,6 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
         _logger = [logger copy];
         [self resetSocketCarrierState];
         _transport = [KRWTransport new];
-        _lastError = @"";
     }
     return self;
 }
@@ -130,10 +128,7 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
 }
 
 - (BOOL)fail:(NSString*)message code:(NSInteger)code error:(NSError**)error {
-    self.lastError = message ?: @"unknown failure";
-    if (error) {
-        *error = [NSError errorWithDomain:KRWErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : self.lastError}];
-    }
+    if (error) *error = [NSError errorWithDomain:KRWErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : message ?: @"unknown failure"}];
     return NO;
 }
 

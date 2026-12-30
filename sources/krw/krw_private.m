@@ -63,7 +63,7 @@ int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
         }
         NSError* error = nil;
         if (![context socketCarrierStoreChunkAtAddress:address input:&value size:sizeof(value) error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"socket no-readback write %@ failed: %@", KRWHex64(address), error.localizedDescription ?: context.lastError]);
+            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"socket no-readback write %@ failed: %@", KRWHex64(address), error.localizedDescription ?: @"unknown error"]);
         }
         KRWAPIClearError();
         return KRWStatusOK;

@@ -85,7 +85,6 @@ typedef struct {
 @property(nonatomic, readonly) uint64_t runtimeKernelBase;
 @property(nonatomic, readonly) uint64_t scratchAddress;
 @property(nonatomic, readonly, getter=isReady) BOOL ready;
-@property(nonatomic, readonly, copy) NSString* lastError;
 
 - (instancetype)initWithLogger:(nullable krw_log_block_t)logger;
 - (BOOL)initializeWithError:(NSError**)error;

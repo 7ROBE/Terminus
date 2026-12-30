@@ -43,15 +43,6 @@ uint32_t KRWRead32(NSData* data, NSUInteger offset) {
     return value;
 }
 
-uint64_t KRWRead64(NSData* data, NSUInteger offset) {
-    if (offset > data.length || sizeof(uint64_t) > data.length - offset) {
-        return 0;
-    }
-    uint64_t value = 0;
-    memcpy(&value, (const uint8_t*)data.bytes + offset, sizeof(value));
-    return value;
-}
-
 BOOL KRWWrite32(NSMutableData* data, NSUInteger offset, uint32_t value) {
     if (offset > data.length || sizeof(value) > data.length - offset) return NO;
     memcpy((uint8_t*)data.mutableBytes + offset, &value, sizeof(value));
