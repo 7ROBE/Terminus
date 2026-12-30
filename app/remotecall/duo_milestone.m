@@ -24,7 +24,6 @@ extern kern_return_t mach_vm_read_overwrite(vm_map_t, mach_vm_address_t, mach_vm
 
 static NSString* const KRWDuoRCErrorDomain = @"com.0xjohnny.krw.duo-rc";
 
-static const uint64_t kDuoTagMask = 0x0f00000000000000ULL;
 static const uint64_t kDuoUserVAMask = 0x7fffffffffULL;
 
 enum {
@@ -282,70 +281,12 @@ static BOOL RCQuiesceTransport(uint32_t timeoutMs, krw_log_block_t logger, NSErr
     return YES;
 }
 
-static uint32_t RCKernelVABits(void) {
-    const KRWDuoRemoteCallOffsets* o = KRWDuoRemoteCallOffsetsForCurrentTarget();
-    return o ? o->kernel_va_bits : 0;
-}
-
-static uint64_t RCCanonicalize(uint64_t value) {
-    uint32_t bits = RCKernelVABits();
-    if (bits != 39 && bits != 42) return 0;
-    uint64_t mask = (UINT64_C(1) << bits) - 1;
-    uint64_t sign = UINT64_C(1) << (bits - 1);
-    value &= mask;
-    if (value & sign) value |= ~mask;
-    return value;
-}
-
-static BOOL RCIsKernelPointer(uint64_t value) {
-    uint32_t bits = RCKernelVABits();
-    uint64_t canonical = RCCanonicalize(value);
-    if (!canonical) return NO;
-    uint64_t top = canonical >> 32;
-    return bits == 39 ? top >= UINT64_C(0xffffffc0) && top <= UINT64_C(0xfffffff0) : top >= UINT64_C(0xfffffc00) && top <= UINT64_C(0xfffffeff);
-}
-
-static uint64_t RCPointerForAccess(uint64_t raw) {
-    uint64_t canonical = RCCanonicalize(raw);
-    return RCKernelVABits() == 42 ? (canonical & ~kDuoTagMask) | (raw & kDuoTagMask) : canonical;
-}
-
-static uint64_t RCDecodeSMRPointer(uint64_t raw) {
-    uint32_t bits = RCKernelVABits();
-    if (bits == 39) {
-        uint64_t value = RCCanonicalize(raw);
-        const uint64_t smrBit = UINT64_C(2) << 37;
-        const uint64_t compact = UINT64_C(0xffffffffffffc000) & ~smrBit;
-        const uint64_t pointer = UINT64_C(0xffffffffffffffe0) & ~smrBit;
-        if ((value & smrBit) == 0) {
-            if (value) value = (value & compact) | smrBit;
-        } else {
-            value = (value & pointer) | smrBit;
-        }
-        return RCCanonicalize(value);
-    }
-    uint64_t mask = (UINT64_C(1) << 42) - 1;
-    uint64_t sign = UINT64_C(1) << 41;
-    uint64_t value = raw & mask;
-    if ((value & sign) == 0) {
-        if (!value) return 0;
-        value = (value & ~UINT64_C(0x3fff) & ~sign) | sign;
-    } else {
-        value &= ~UINT64_C(0x1f);
-    }
-    uint64_t canonical = RCCanonicalize(value);
-    return (canonical & ~kDuoTagMask) | (raw & kDuoTagMask);
-}
-
 static BOOL RCReadPointer(uint64_t address, uint64_t* value, NSError** error, NSString* label) {
-    uint64_t raw = 0;
-    if (!RCRead64(address, &raw, error, label)) return NO;
-    uint64_t resolved = RCPointerForAccess(raw);
-    if (!RCIsKernelPointer(resolved)) {
-        if (error) *error = RCError(20, [NSString stringWithFormat:@"%@ contained invalid pointer 0x%016llx", label, raw]);
+    NSString* reason = nil;
+    if (!RCDemoReadPointer(address, value, &reason)) {
+        if (error) *error = RCError(20, [NSString stringWithFormat:@"%@: %@", label, reason ?: @"invalid pointer"]);
         return NO;
     }
-    *value = resolved;
     return YES;
 }
 
@@ -367,8 +308,8 @@ static BOOL RCExceptionActionPortsAreClear(uint64_t rawActions, exception_mask_t
         *portsClear = YES;
         return YES;
     }
-    uint64_t actions = RCPointerForAccess(rawActions);
-    if (!RCIsKernelPointer(actions) || actionSize < sizeof(uint64_t) || actionSize > 0x80 || (actionSize & 7u)) {
+    uint64_t actions = RCDemoPointerForAccess(rawActions);
+    if (!RCDemoKernelPointer(actions) || actionSize < sizeof(uint64_t) || actionSize > 0x80 || (actionSize & 7u)) {
         if (error) *error = RCError(170, [NSString stringWithFormat:@"%@ has an invalid action array or entry size", label]);
         return NO;
     }
@@ -406,27 +347,11 @@ static BOOL RCResolveProcByName(const char* wanted, uint64_t slide, uint64_t* pr
 }
 
 static BOOL RCResolvePortKobject(uint64_t selfTask, mach_port_t name, uint64_t* threadOut, NSError** error) {
-    const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
-    uint64_t space = 0;
-    if (!RCReadPointer(selfTask + o->task_itk_space, &space, error, @"task.itk_space")) return NO;
-    uint64_t rawTable = 0;
-    if (!RCRead64(space + o->ipc_space_table, &rawTable, error, @"ipc_space.is_table")) return NO;
-    uint64_t table = RCDecodeSMRPointer(rawTable);
-    if (!RCIsKernelPointer(table)) {
-        if (error) *error = RCError(28, @"invalid decoded IPC table");
+    NSString* reason = nil;
+    if (!RCDemoResolvePortKobject(selfTask, name, threadOut, &reason)) {
+        if (error) *error = RCError(29, reason ?: @"invalid thread kobject");
         return NO;
     }
-    uint64_t entry = table + ((uint64_t)name >> 8) * o->ipc_entry_size;
-    uint64_t port = 0;
-    if (!RCReadPointer(entry + o->ipc_entry_object, &port, error, @"ipc_entry.ie_object")) return NO;
-    uint64_t rawKobject = 0;
-    if (!RCRead64(port + o->ipc_port_kobject, &rawKobject, error, @"ipc_port.ip_kobject")) return NO;
-    uint64_t thread = RCPointerForAccess(rawKobject);
-    if (!RCIsKernelPointer(thread)) {
-        if (error) *error = RCError(29, @"invalid thread kobject");
-        return NO;
-    }
-    *threadOut = thread;
     return YES;
 }
 

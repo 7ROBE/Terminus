@@ -286,34 +286,9 @@ static uint64_t rc_tro_of(uint64_t thread) {
 // Resolve a thread port name in our own task to its kernel thread struct.
 static uint64_t rc_thread_by_port(mach_port_t port) {
     const RCDemoLayout* layout = RC_LAYOUT;
-    if (!layout || port == MACH_PORT_NULL) return 0;
-
-    uint64_t mask = (UINT64_C(1) << 39) - 1;
-    uint64_t sign = UINT64_C(1) << 38;
-    uint64_t space = rc64_safe(layout->self_task + layout->task_itk_space) & mask;
-    if (space & sign) space |= ~mask;
-
-    uint64_t table = rc64_safe(space + layout->ipc_space_table) & mask;
-    const uint64_t smr = UINT64_C(2) << 37;
-    if ((table & smr) == 0) {
-        if (table) table = (table & (UINT64_C(0xffffffffffffc000) & ~smr)) | smr;
-    } else {
-        table = (table & (UINT64_C(0xffffffffffffffe0) & ~smr)) | smr;
-    }
-    table &= mask;
-    if (table & sign) table |= ~mask;
-
-    // A Mach port name supplies an entry index in the task-owned IPC table.
-    // Each entry spans ipc_entry_size bytes and owns an object pointer. That
-    // object owns a kobject pointer at ipc_port_kobject for the port lifetime.
-    uint64_t index = (uint64_t)(uint32_t)port >> 8;
-    uint64_t entry = 0;
-    if (!rc_kptr_ok(space) || !rc_kptr_ok(table) || __builtin_mul_overflow(index, layout->ipc_entry_size, &entry) || __builtin_add_overflow(table, entry, &entry)) return 0;
-    uint64_t object = rc64_safe(entry + layout->ipc_entry_object) & mask;
-    if (object & sign) object |= ~mask;
-    uint64_t thr = rc64_safe(object + layout->ipc_port_kobject) & mask;
-    if (thr & sign) thr |= ~mask;
-    return rc_tro_of(thr) ? thr : 0;
+    uint64_t thread = 0;
+    if (!layout || !RCDemoResolvePortKobject(layout->self_task, port, &thread, NULL)) return 0;
+    return rc_tro_of(thread) ? thread : 0;
 }
 
 typedef struct {

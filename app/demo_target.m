@@ -74,6 +74,21 @@ static BOOL RCReadPointer(uint64_t address, uint32_t bits, uint64_t* value) {
     return YES;
 }
 
+uint64_t RCDemoPointerForAccess(uint64_t raw) {
+    return gLayoutReady ? RCPointerForAccess(raw, gLayout.kernel_va_bits) : 0;
+}
+
+BOOL RCDemoKernelPointer(uint64_t value) {
+    return gLayoutReady && RCKernelPointer(value, gLayout.kernel_va_bits);
+}
+
+BOOL RCDemoReadPointer(uint64_t address, uint64_t* value, NSString** error) {
+    if (!gLayoutReady || !value || !RCReadPointer(address, gLayout.kernel_va_bits, value)) {
+        return RCFail(error, @"kernel pointer read failed");
+    }
+    return YES;
+}
+
 static uint64_t RCDecodeSMRPointer(uint64_t raw, uint32_t bits) {
     if (bits == 39) {
         uint64_t value = RCCanonicalize(raw, bits);
@@ -178,22 +193,26 @@ static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* t
     return YES;
 }
 
-static BOOL RCResolveIPC(RCDemoLayout* layout, NSString** error) {
-    mach_port_t taskPort = mach_task_self();
+static BOOL RCResolvePortKobject(const RCDemoLayout* layout, uint64_t task, mach_port_t name, uint64_t* object, NSString** error) {
     uint64_t space = 0;
     uint64_t rawTable = 0;
     uint64_t port = 0;
-    uint64_t object = 0;
-    if (!RCReadPointer(layout->self_task + layout->task_itk_space, layout->kernel_va_bits, &space) || !RCRead(space + layout->ipc_space_table, &rawTable, sizeof(rawTable))) {
+    if (!layout || !object || !RCKernelPointer(task, layout->kernel_va_bits) || !RCReadPointer(task + layout->task_itk_space, layout->kernel_va_bits, &space) ||
+        !RCRead(space + layout->ipc_space_table, &rawTable, sizeof(rawTable))) {
         return RCFail(error, @"live task IPC anchors did not resolve");
     }
     uint64_t table = RCDecodeSMRPointer(rawTable, layout->kernel_va_bits);
-    uint64_t entry = table + ((uint64_t)(uint32_t)taskPort >> 8) * layout->ipc_entry_size;
+    uint64_t entry = table + ((uint64_t)(uint32_t)name >> 8) * layout->ipc_entry_size;
     if (!RCKernelPointer(table, layout->kernel_va_bits) || !RCReadPointer(entry + layout->ipc_entry_object, layout->kernel_va_bits, &port) ||
-        !RCReadPointer(port + layout->ipc_port_kobject, layout->kernel_va_bits, &object) || object != layout->self_task) {
-        return RCFail(error, @"live task port did not point back to its task");
+        !RCReadPointer(port + layout->ipc_port_kobject, layout->kernel_va_bits, object)) {
+        return RCFail(error, @"Mach port kobject did not resolve");
     }
     return YES;
+}
+
+static BOOL RCResolveIPC(RCDemoLayout* layout, NSString** error) {
+    uint64_t object = 0;
+    return RCResolvePortKobject(layout, layout->self_task, mach_task_self(), &object, error) && (object == layout->self_task || RCFail(error, @"live task port did not point back to its task"));
 }
 
 static BOOL RCDyldSharedCacheSlide(uint32_t* slide) {
@@ -299,6 +318,13 @@ BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task, NSString** error) {
         return RCFail(error, @"RemoteCall layout is not ready");
     }
     return RCResolveTask(&gLayout, proc, task, error);
+}
+
+BOOL RCDemoResolvePortKobject(uint64_t task, mach_port_t port, uint64_t* object, NSString** error) {
+    if (!gLayoutReady || !MACH_PORT_VALID(port)) {
+        return RCFail(error, @"RemoteCall layout or Mach port is invalid");
+    }
+    return RCResolvePortKobject(&gLayout, task, port, object, error);
 }
 
 static BOOL RCPIDNameMatches(pid_t pid, const char* name) {
