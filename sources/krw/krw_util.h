@@ -2,14 +2,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-BOOL KRWIsCanonicalKernelAddress(uint64_t address);
-uint64_t KRWCanonicalPointer(uint64_t raw, uint32_t bits);
-uint64_t KRWPointerForAccess(uint64_t raw, uint32_t bits);
-uint32_t KRWPIDHash(uint32_t pid);
-NSString* KRWHex64(uint64_t value);
+BOOL krw_is_kernel_address(uint64_t address);
+uint64_t krw_canonical_pointer(uint64_t raw, uint32_t bits);
+uint64_t krw_access_pointer(uint64_t raw, uint32_t bits);
+uint32_t krw_pid_hash(uint32_t pid);
+NSString* krw_hex(uint64_t value);
 
-uint32_t KRWRead32(NSData* data, NSUInteger offset);
-BOOL KRWWrite32(NSMutableData* data, NSUInteger offset, uint32_t value);
-BOOL KRWWrite64(NSMutableData* data, NSUInteger offset, uint64_t value);
+uint32_t krw_read_u32(NSData* data, NSUInteger offset);
+BOOL krw_write_u32(NSMutableData* data, NSUInteger offset, uint32_t value);
+BOOL krw_write_u64(NSMutableData* data, NSUInteger offset, uint64_t value);
 
 NS_ASSUME_NONNULL_END

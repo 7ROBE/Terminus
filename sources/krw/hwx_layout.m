@@ -30,7 +30,6 @@ static const KRWZeroEntry kZeroLayouts[] = {
          .highMapFileOffsets = {0x446c, 0x5590},
          .redirectLowMapFileOffsets = {0x4204, 0x5328},
          .redirectHighMapFileOffsets = {0x40d0, 0x51f4},
-         .descriptorFileOffsets = {0x4f40, 0x6064},
      }},
     {"zero_s6_template",
      {
@@ -46,13 +45,13 @@ static const KRWZeroEntry kZeroLayouts[] = {
      }},
 };
 
-static BOOL KRWHWXFail(NSString* _Nullable* _Nullable message, const char* name) {
+static BOOL layout_fail(NSString* _Nullable* _Nullable message, const char* name) {
     if (message) *message = [NSString stringWithFormat:@"no sealed HWX layout for %s", name ?: "missing template"];
     return NO;
 }
 
-BOOL KRWHWXSelectZeroLayout(const char* name, NSUInteger expectedPairCount, KRWHWXZeroMapLayout* layout, NSString* _Nullable* _Nullable errorMessage) {
-    if (!name || !layout) return KRWHWXFail(errorMessage, name);
+BOOL krw_hwx_select_zero_layout(const char* name, NSUInteger expectedPairCount, KRWHWXZeroMapLayout* layout, NSString* _Nullable* _Nullable errorMessage) {
+    if (!name || !layout) return layout_fail(errorMessage, name);
     memset(layout, 0, sizeof(*layout));
     for (NSUInteger i = 0; i < sizeof(kZeroLayouts) / sizeof(*kZeroLayouts); ++i) {
         if (!strcmp(name, kZeroLayouts[i].name) && expectedPairCount == kZeroLayouts[i].layout.pairCount) {
@@ -60,14 +59,14 @@ BOOL KRWHWXSelectZeroLayout(const char* name, NSUInteger expectedPairCount, KRWH
             return YES;
         }
     }
-    return KRWHWXFail(errorMessage, name);
+    return layout_fail(errorMessage, name);
 }
 
-void KRWHWXSelectWriteLayouts(KRWHWXMaximumWriteLayout* maximum, KRWHWXExactWriteLayout* exact) {
+void krw_hwx_get_write_layouts(KRWHWXMaximumWriteLayout* maximum, KRWHWXExactWriteLayout* exact) {
     if (maximum)
         *maximum = (KRWHWXMaximumWriteLayout){
             .targetMapFileOffsets = {0x659c, 0x66d0},
-            .valueLowFileOffsets = {0x6aa8, 0x5cc8, 0x4ca0},
+            .valueLowFileOffset = 0x6aa8,
             .loadControlFileOffset = 0x5158,
         };
     if (exact)

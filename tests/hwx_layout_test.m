@@ -19,12 +19,12 @@ int main(void) {
         KRWHWXZeroMapLayout zero = {0};
         for (NSUInteger i = 0; i < 5; ++i) {
             NSUInteger pairs = i == 2 ? 2 : 1;
-            CHECK(KRWHWXSelectZeroLayout(zeroNames[i], pairs, &zero, &error));
+            CHECK(krw_hwx_select_zero_layout(zeroNames[i], pairs, &zero, &error));
             CHECK(zero.pairCount == pairs);
         }
         KRWHWXMaximumWriteLayout maximum = {0};
         KRWHWXExactWriteLayout exact = {0};
-        KRWHWXSelectWriteLayouts(&maximum, &exact);
+        krw_hwx_get_write_layouts(&maximum, &exact);
         CHECK(maximum.loadControlFileOffset == 0x5158);
         CHECK(exact.mapFileOffsets[5] == 0x7070);
     }

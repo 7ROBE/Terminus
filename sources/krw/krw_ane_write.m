@@ -15,7 +15,6 @@ static const uint64_t kExactStateVectorOffset = 0x2e10ULL;
 static const uint64_t kExactStateVectorEndOffset = 0x2e60ULL;
 static const uint64_t kExactStateOffset = 0x700ULL;
 static const NSUInteger kExactStateCount = 9;
-static const NSUInteger kExactStateRecordCount = kExactStateCount;
 static const uint64_t kExactStateStride = 0x10ULL;
 static const uint64_t kExactDescriptorVectorOffset = 0x2748ULL;
 static const NSUInteger kExactBindVectorCapacity = 2;
@@ -30,8 +29,8 @@ static const uint64_t kExactLogBufferOffset = 0x29d0ULL;
 static const uint64_t kExactLogRecordSize = 0x30ULL;
 static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
 
-static BOOL UsesH12Carrier(const KRWTarget* target) {
-    return target && target->hwxCPUSubtype == 3;
+static BOOL uses_h12_carrier(const KRWTarget* target) {
+    return target && target->aneSubtype == 3;
 }
 
 @interface KRWContext (ANEWritePrivate)
@@ -47,8 +46,8 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
 
 - (BOOL)validateAlignedWriteAddress:(uint64_t)address error:(NSError**)error {
     if (!self.ready) return [self fail:@"krw not initialized" code:20 error:error];
-    if (!KRWIsCanonicalKernelAddress(address) || (address & 7)) {
-        return [self fail:[NSString stringWithFormat:@"write address is not canonical/aligned: %@", KRWHex64(address)] code:21 error:error];
+    if (!krw_is_kernel_address(address) || (address & 7)) {
+        return [self fail:[NSString stringWithFormat:@"write address is not canonical/aligned: %@", krw_hex(address)] code:21 error:error];
     }
     return YES;
 }
@@ -56,8 +55,8 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
 - (BOOL)validateMaxWriteAddress:(uint64_t)address error:(NSError**)error {
     uint64_t last = 0;
     if (!self.ready) return [self fail:@"krw not initialized" code:20 error:error];
-    if (!KRWIsCanonicalKernelAddress(address) || __builtin_add_overflow(address, 7ULL, &last) || !KRWIsCanonicalKernelAddress(last)) {
-        return [self fail:[NSString stringWithFormat:@"max-write address is not a canonical eight-byte window: %@", KRWHex64(address)] code:21 error:error];
+    if (!krw_is_kernel_address(address) || __builtin_add_overflow(address, 7ULL, &last) || !krw_is_kernel_address(last)) {
+        return [self fail:[NSString stringWithFormat:@"max-write address is not a canonical eight-byte window: %@", krw_hex(address)] code:21 error:error];
     }
     return YES;
 }
@@ -83,7 +82,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t vector = base + kZeroRedirectVectorOffset;
     const uint64_t descriptor = base + kZeroRedirectDescriptorOffset;
     uint64_t scratchEnd = 0;
-    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _layout.scratchSize, &scratchEnd) || _layout.scratchSize < 0x2710 || descriptor + 0x78 > scratchEnd) {
+    if (!krw_is_kernel_address(base) || __builtin_add_overflow(base, _layout.scratchSize, &scratchEnd) || _layout.scratchSize < 0x2710 || descriptor + 0x78 > scratchEnd) {
         return [self fail:@"zero redirect exceeds its scratch contract" code:23 error:error];
     }
     typedef struct {
@@ -123,7 +122,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     if (loadResult) *loadResult = nil;
     if (![self validateAlignedWriteAddress:address error:error]) return NO;
     if (_target.zeroMapCount == 2 && ![self prepareZeroRedirectScratchWithError:error]) return NO;
-    if (_zeroTemplate.length != _target.zeroTemplateSize || !_zeroMapLayoutReady || _zeroMapLayout.pairCount != _target.zeroMapCount || _target.zeroMapCount == 0 || _target.zeroMapCount > 2) {
+    if (_zeroTemplate.length != _target.zeroWrite.size || !_zeroMapLayoutReady || _zeroMapLayout.pairCount != _target.zeroMapCount || _target.zeroMapCount == 0 || _target.zeroMapCount > 2) {
         return [self fail:@"zero64 template layout is unavailable" code:23 error:error];
     }
     uint64_t encoded = 0;
@@ -134,25 +133,25 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     if (_target.zeroMapCount == 2) {
         const uint64_t redirect = self.scratchAddress + kZeroRedirectProcedureOffset;
         for (NSUInteger i = 0; i < 2; ++i) {
-            if (!KRWWrite32(model, _zeroMapLayout.redirectLowMapFileOffsets[i] + 0x9c, (uint32_t)redirect) ||
-                !KRWWrite32(model, _zeroMapLayout.redirectHighMapFileOffsets[i] + 0x9c, (uint32_t)(redirect >> 32))) {
+            if (!krw_write_u32(model, _zeroMapLayout.redirectLowMapFileOffsets[i] + 0x9c, (uint32_t)redirect) ||
+                !krw_write_u32(model, _zeroMapLayout.redirectHighMapFileOffsets[i] + 0x9c, (uint32_t)(redirect >> 32))) {
                 return [self fail:@"zero64 redirect patch failed" code:23 error:error];
             }
         }
     }
     for (uint32_t i = 0; i < _target.zeroMapCount; ++i) {
-        if (!KRWWrite32(model, _zeroMapLayout.lowMapFileOffsets[i] + 0x9c, (uint32_t)encoded) || !KRWWrite32(model, _zeroMapLayout.highMapFileOffsets[i] + 0x9c, (uint32_t)(encoded >> 32))) {
+        if (!krw_write_u32(model, _zeroMapLayout.lowMapFileOffsets[i] + 0x9c, (uint32_t)encoded) || !krw_write_u32(model, _zeroMapLayout.highMapFileOffsets[i] + 0x9c, (uint32_t)(encoded >> 32))) {
             return [self fail:@"zero64 target patch failed" code:23 error:error];
         }
     }
     KRWModelLoadResult* result = [_transport loadModelData:model operation:KRWModelOperationZero error:error];
     if (!result) return [self fail:@"zero64 transport failure" code:25 error:error];
     // Completed native graphs must match their confirmed input/output shape.
-    BOOL h12Completed = _target.hwxCPUSubtype == 3 && _target.zeroMapCount == 1 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 8 &&
+    BOOL h12Completed = _target.aneSubtype == 3 && _target.zeroMapCount == 1 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 8 &&
                         result.numOutputs == 1 && !result.loadError;
-    const BOOL s6Completed = _target.hwxCPUSubtype == 6 && _target.zeroMapCount == 1 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 10 &&
+    const BOOL s6Completed = _target.aneSubtype == 6 && _target.zeroMapCount == 1 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 10 &&
                              result.numOutputs == 1 && !result.loadError;
-    const BOOL h13Completed = _target.hwxCPUSubtype == 4 && _target.zeroMapCount == 2 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && !result.loadError;
+    const BOOL h13Completed = _target.aneSubtype == 4 && _target.zeroMapCount == 2 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && !result.loadError;
     const BOOL confirmedCompleted = _target.acceptsCompletedLoad && !result.exceptionRaised && result.loaded && result.programHandle != 0 && !result.loadError;
     if (!h12Completed && !s6Completed && !h13Completed && !confirmedCompleted && ![self expectedFailResult:result op:@"zero64" error:error]) return NO;
     if (loadResult) *loadResult = result;
@@ -169,7 +168,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     if (_target.writeLowPlane == 0 || _target.writeHighPlane == 0) {
         return [self fail:@"write carrier is not resolved for this kernel" code:26 error:error];
     }
-    if (_writeTemplate.length != _target.writeTemplateSize || !_maximumWriteLayoutReady) {
+    if (_writeTemplate.length != _target.maximumWrite.size || !_maximumWriteLayoutReady) {
         return [self fail:@"write64_max template scalar mismatch" code:26 error:error];
     }
     NSMutableData* model = _writeModelScratch;
@@ -182,17 +181,17 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     }
     const NSUInteger lowMap = _maximumWriteLayout.targetMapFileOffsets[0];
     const NSUInteger highMap = _maximumWriteLayout.targetMapFileOffsets[1];
-    const NSUInteger valueOffset = _maximumWriteLayout.valueLowFileOffsets[0];
-    if (!KRWWrite32(model, lowMap + 0x64, _target.writeLowPlane) || !KRWWrite32(model, lowMap + 0x9c, (uint32_t)address) || !KRWWrite32(model, highMap + 0x64, _target.writeHighPlane) ||
-        !KRWWrite32(model, highMap + 0x9c, (uint32_t)(address >> 32)) || !KRWWrite32(model, valueOffset, (uint32_t)value) || !KRWWrite32(model, valueOffset + 8, (uint32_t)(value >> 32)) ||
-        !KRWWrite64(model, _maximumWriteLayout.loadControlFileOffset, 0)) {
+    const NSUInteger valueOffset = _maximumWriteLayout.valueLowFileOffset;
+    if (!krw_write_u32(model, lowMap + 0x64, _target.writeLowPlane) || !krw_write_u32(model, lowMap + 0x9c, (uint32_t)address) || !krw_write_u32(model, highMap + 0x64, _target.writeHighPlane) ||
+        !krw_write_u32(model, highMap + 0x9c, (uint32_t)(address >> 32)) || !krw_write_u32(model, valueOffset, (uint32_t)value) || !krw_write_u32(model, valueOffset + 8, (uint32_t)(value >> 32)) ||
+        !krw_write_u64(model, _maximumWriteLayout.loadControlFileOffset, 0)) {
         return [self fail:@"write64_max model patch failed" code:26 error:error];
     }
     KRWModelLoadResult* result = [_transport loadModelData:model operation:KRWModelOperationMaximum error:error];
     if (!result) return [self fail:@"write64_max transport failure" code:27 error:error];
     BOOL redirectCompleted = _target.zeroMapCount == 2 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 7 && result.numOutputs == 1;
     const BOOL s6Completed =
-        _target.hwxCPUSubtype == 6 && _target.writeLowPlane == 93 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 7 && result.numOutputs == 1;
+        _target.aneSubtype == 6 && _target.writeLowPlane == 93 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 7 && result.numOutputs == 1;
     if (!redirectCompleted && !s6Completed && ![self expectedFailResult:result op:@"write64_max" error:error]) return NO;
     if (loadResult) *loadResult = result;
     return YES;
@@ -223,8 +222,8 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t base = self.scratchAddress;
     uint64_t scratchEnd = 0;
     uint64_t traceCounter = 0;
-    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _layout.scratchSize, &scratchEnd) || _layout.scratchSize < kExactScratchEndOffset ||
-        __builtin_add_overflow(_layout.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter)) {
+    if (!krw_is_kernel_address(base) || __builtin_add_overflow(base, _layout.scratchSize, &scratchEnd) || _layout.scratchSize < kExactScratchEndOffset ||
+        __builtin_add_overflow(_layout.traceRingCounter, self.slide, &traceCounter) || !krw_is_kernel_address(traceCounter)) {
         return [self fail:@"exact-write graph exceeds pinned writable scratch" code:28 error:error];
     }
     const uint64_t context = base + kExactFakeContextOffset;
@@ -243,7 +242,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t logBuffer = base + kExactLogBufferOffset;
     const uint64_t logRecordCapacity = 1;
     const uint64_t logBufferEnd = logBuffer + logRecordCapacity * kExactLogRecordSize;
-    const BOOL h12NaturalZero = UsesH12Carrier(&_target);
+    const BOOL h12NaturalZero = uses_h12_carrier(&_target);
     typedef struct {
         uint64_t address;
         uint64_t value;
@@ -255,10 +254,11 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
         writes[count++] = (ExactScratchWrite){(a), (v)}; \
     } while (0)
     const uint64_t zeroFields[] = {
-        context + 0x18, procedure, procedure + 0xa0, procedure + 0xa8, procedure + 0xb0, procedure + 0xb8, procedure + 0xc0, procedure + 0x148, procedure + 0x150,
-        procedure + 0x1f0, descriptor + 0x38, descriptor + 0x48, descriptor + 0x60, metadata + 0x08, metadata + 0x48, metadata + 0x50, triples, triples + 8,
-        triples + 0x10, logVector + 0x20, logVector + 0x28, logVector + 0x30, logVector + 0x38, logVector + 0x40, bindDescriptor + 0x38, bindDescriptor + 0x60,
-        bindDescriptor + 0x70, bindMetadata + 0x48, bindMetadata + 0x50,
+        context + 0x18,      procedure,         procedure + 0xa0,  procedure + 0xa8,      procedure + 0xb0,      procedure + 0xb8,      procedure + 0xc0,
+        procedure + 0x148,   procedure + 0x150, procedure + 0x1f0, descriptor + 0x38,     descriptor + 0x48,     descriptor + 0x60,     metadata + 0x08,
+        metadata + 0x48,     metadata + 0x50,   triples,           triples + 8,           triples + 0x10,        logVector + 0x20,      logVector + 0x28,
+        logVector + 0x30,    logVector + 0x38,  logVector + 0x40,  bindDescriptor + 0x38, bindDescriptor + 0x60, bindDescriptor + 0x70, bindMetadata + 0x48,
+        bindMetadata + 0x50,
     };
     for (NSUInteger i = 0; i < sizeof(zeroFields) / sizeof(zeroFields[0]); ++i) EXACT_SCRATCH_WRITE(zeroFields[i], 0);
     EXACT_SCRATCH_WRITE(context + 0xa0, stateVector);
@@ -309,8 +309,8 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     EXACT_SCRATCH_WRITE(context + 0x28, 0x40000);
 #undef EXACT_SCRATCH_WRITE
     NSCAssert(count <= sizeof(writes) / sizeof(writes[0]), @"exact scratch write table overflow");
-    NSCAssert(kExactStateVectorOffset + (kExactStateCount + 1) * sizeof(uint64_t) <= kExactStateVectorEndOffset && kExactStateRecordCount == kExactStateCount && kExactStateOffset >= 0x700 &&
-                  kExactStateOffset + kExactStateRecordCount * kExactStateStride <= KRWScratchChildAOffset,
+    NSCAssert(kExactStateVectorOffset + (kExactStateCount + 1) * sizeof(uint64_t) <= kExactStateVectorEndOffset && kExactStateOffset >= 0x700 &&
+                  kExactStateOffset + kExactStateCount * kExactStateStride <= KRWScratchChildAOffset,
               @"exact state vector/cache packing is outside protected gaps");
     NSCAssert(kExactDescriptorVectorOffset >= KRWScratchAuxOffset + 0xb0 && kExactDescriptorVectorOffset + kExactBindVectorCapacity * sizeof(uint64_t) <= kExactFakeProcedureOffset &&
                   kExactBindSentinelMetadataOffset + 0x58 <= kExactLogVectorOffset && kExactLogVectorOffset + 0x50 <= kExactLogBufferOffset &&
@@ -341,10 +341,10 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
 - (BOOL)write64ExactAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error {
     if (![self validateAlignedWriteAddress:address error:error]) return NO;
     uint64_t targetEnd = 0;
-    if (__builtin_add_overflow(address, 8ULL, &targetEnd) || !KRWIsCanonicalKernelAddress(targetEnd - 1)) {
+    if (__builtin_add_overflow(address, 8ULL, &targetEnd) || !krw_is_kernel_address(targetEnd - 1)) {
         return [self fail:@"write64_exact target window overflow" code:29 error:error];
     }
-    const BOOL h12DirectZero = UsesH12Carrier(&_target) && value == 0;
+    const BOOL h12DirectZero = uses_h12_carrier(&_target) && value == 0;
     if (_target.transientZeroWrite && !h12DirectZero) {
         // Zero then max writes an exact value; UINT64_MAX needs no clear.
         const BOOL transientTargetZero = value != UINT64_MAX;
@@ -370,8 +370,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint64_t logVector = base + kExactLogVectorOffset;
     const uint64_t logBuffer = base + kExactLogBufferOffset;
     uint64_t traceCounter = 0;
-    if (__builtin_add_overflow(_layout.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter) ||
-        (!h12DirectZero && ![self zero64AtAddress:traceCounter error:error])) {
+    if (__builtin_add_overflow(_layout.traceRingCounter, self.slide, &traceCounter) || !krw_is_kernel_address(traceCounter) || (!h12DirectZero && ![self zero64AtAddress:traceCounter error:error])) {
         _exactScratchReady = NO;
         return NO;
     }
@@ -410,7 +409,7 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     if (_target.zeroMapCount == 2) {
         usleep(1200 * 1000);
     }
-    if (_exactWriteTemplate.length != _target.exactWriteTemplateSize || !_exactWriteLayoutReady) {
+    if (_exactWriteTemplate.length != _target.exactWrite.size || !_exactWriteLayoutReady) {
         _exactScratchReady = NO;
         return [self fail:@"write64_exact template scalar mismatch" code:29 error:error];
     }
@@ -419,10 +418,11 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
     const uint32_t callerProcedureLowPlane = _target.exactCallerProcedureLowPlane;
     const uint32_t callerProcedureHighPlane = callerProcedureLowPlane + 1;
     const NSUInteger* maps = _exactWriteLayout.mapFileOffsets;
-    BOOL patched = KRWWrite32(model, maps[0] + 0x9c, (uint32_t)context) && KRWWrite32(model, maps[1] + 0x9c, (uint32_t)(context >> 32)) && KRWWrite32(model, maps[2] + 0x9c, (uint32_t)procedure) &&
-                   KRWWrite32(model, maps[3] + 0x9c, (uint32_t)(procedure >> 32)) && KRWWrite32(model, maps[4] + 0x9c, (uint32_t)procedure) &&
-                   KRWWrite32(model, maps[5] + 0x9c, (uint32_t)(procedure >> 32)) && KRWWrite32(model, maps[4] + 0x64, callerProcedureLowPlane) &&
-                   KRWWrite32(model, maps[5] + 0x64, callerProcedureHighPlane) && KRWWrite64(model, _exactWriteLayout.loadControlFileOffset, 0);
+    BOOL patched = krw_write_u32(model, maps[0] + 0x9c, (uint32_t)context) && krw_write_u32(model, maps[1] + 0x9c, (uint32_t)(context >> 32)) &&
+                   krw_write_u32(model, maps[2] + 0x9c, (uint32_t)procedure) && krw_write_u32(model, maps[3] + 0x9c, (uint32_t)(procedure >> 32)) &&
+                   krw_write_u32(model, maps[4] + 0x9c, (uint32_t)procedure) && krw_write_u32(model, maps[5] + 0x9c, (uint32_t)(procedure >> 32)) &&
+                   krw_write_u32(model, maps[4] + 0x64, callerProcedureLowPlane) && krw_write_u32(model, maps[5] + 0x64, callerProcedureHighPlane) &&
+                   krw_write_u64(model, _exactWriteLayout.loadControlFileOffset, 0);
     if (!patched) {
         _exactScratchReady = NO;
         return [self fail:@"write64_exact model patch failed" code:29 error:error];
