@@ -22,10 +22,8 @@ static const uint32_t KRWExactBindVectorOffset = 0x160U;
 // One temporary ANE read session. Socket setup uses it to inspect kernel-owned
 // objects without rebuilding and restoring the complete read carrier for each
 // word. Each address is a kernel virtual byte address. The original addresses
-// are the values teardown must restore. windowCount counts 16-byte copyout
-// windows. pointerPollCount counts host_statistics64 calls. startTicks is a
-// mach_absolute_time value. The context owns every field from begin through
-// teardown, then clears the complete structure.
+// are the values teardown must restore. The context owns every field from
+// begin through teardown, then clears the complete structure.
 typedef struct {
     BOOL active;
     uint64_t control;
@@ -37,9 +35,6 @@ typedef struct {
     uint64_t ackCurrentData;
     BOOL ackPointerUncertain;
     BOOL ackReady;
-    NSUInteger windowCount;
-    NSUInteger pointerPollCount;
-    uint64_t startTicks;
 } KRWBulkSessionState;
 
 // One persistent socket carrier. fds contains two app-owned file descriptors.

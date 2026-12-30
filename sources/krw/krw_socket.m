@@ -76,6 +76,26 @@ _Static_assert(sizeof(KRWSocketMessageHeader) == 0x48, "socket message header si
 _Static_assert(offsetof(KRWSocketMessageHeader, data) == 0x10, "socket message data offset");
 _Static_assert(offsetof(KRWSocketMessageHeader, extentReference) == 0x40, "socket message reference offset");
 
+// The socket copies exactly size bytes at address. A receive uses length=size;
+// a send uses length=0 so the append fills that same range.
+static void SocketSetRange(KRWSocketMessageHeader* message, uint64_t address, uint32_t size, int32_t length) {
+    message->data = address;
+    message->extentData = address;
+    message->extentSize = size;
+    message->length = length;
+    __sync_synchronize();
+}
+
+static BOOL SocketRestoreQueue(KRWSocketMessageHeader* message, const int fds[2], uint64_t socket, const uint64_t saved[6], int flags) {
+    uint64_t final[6];
+    memcpy(final, saved, sizeof(final));
+    final[0] = (saved[0] & UINT64_C(0xffffffff00000000)) | (uint32_t)(0U - (uint32_t)sizeof(final));
+    SocketSetRange(message, socket + 0x70, sizeof(final), 0);
+    if (send(fds[0], final, sizeof(final), flags) != sizeof(final)) return NO;
+    uint8_t unused = 0;
+    return recv(fds[1], &unused, 1, MSG_DONTWAIT) == -1 && (errno == EAGAIN || errno == EWOULDBLOCK);
+}
+
 // One physical-aperture entry maps pageCount consecutive 16 KiB physical
 // pages from physicalStart to kernel addresses from virtualStart. XNU owns
 // this table for the current boot. A different entry can map each page-table
@@ -412,14 +432,10 @@ typedef struct {
             setupReadSessionOpen = NO;
 
             KRWSocketMessageHeader* message = (KRWSocketMessageHeader*)((uint8_t*)page + 0x100);
-            message->data = socketAddress + 0x70;
-            message->length = 0;
             message->type = 1;   // MT_DATA: ordinary socket payload.
             message->flags = 1;  // M_EXT: data has a separate extent.
-            message->extentData = socketAddress + 0x70;
-            message->extentSize = sizeof(savedQueue);
             message->extentReference = pageAlias + 0x200;
-            __sync_synchronize();
+            SocketSetRange(message, socketAddress + 0x70, sizeof(savedQueue), 0);
 
             // ANE changes only the tail pointer. The kernel's next socket
             // send copies 48 app-supplied bytes through that tail. The copy
@@ -441,37 +457,29 @@ typedef struct {
             // The first send leaves 48 queued bytes and a 48-byte message.
             // A second send uses the carrier to set the byte count to eight.
             // The kernel adds eight after it copies this count word.
-            message->length = 0;
-            message->extentSize = 8;
-            __sync_synchronize();
+            SocketSetRange(message, socketAddress + 0x70, 8, 0);
             if (send(fds[0], &savedQueue[0], 8, MSG_DONTWAIT) != 8) {
                 failure = @"socket did not set its eight-byte receive count";
                 break;
             }
-            message->data = pageAlias + 0x300;
-            message->extentData = pageAlias + 0x300;
-            message->length = 8;
-            __sync_synchronize();
+            SocketSetRange(message, pageAlias + 0x300, 8, 8);
 
             uint64_t value = 0;
             if (recv(fds[1], &value, sizeof(value), MSG_PEEK | MSG_DONTWAIT) != sizeof(value) || value != originalMarker) {
                 failure = [NSString stringWithFormat:@"socket carrier read failed errno=%d value=%@", errno, KRWHex64(value)];
                 break;
             }
-            message->length = 0;
-            __sync_synchronize();
+            SocketSetRange(message, pageAlias + 0x300, 8, 0);
             if (send(fds[0], &changedMarker, sizeof(changedMarker), 0) != sizeof(changedMarker) || *marker != changedMarker) {
                 failure = @"socket carrier did not write the app page";
                 break;
             }
-            message->length = 0;
-            __sync_synchronize();
+            SocketSetRange(message, pageAlias + 0x300, 8, 0);
             if (send(fds[0], &originalMarker, sizeof(originalMarker), 0) != sizeof(originalMarker) || *marker != originalMarker) {
                 failure = @"socket carrier did not restore the app page";
                 break;
             }
-            message->length = 8;
-            __sync_synchronize();
+            SocketSetRange(message, pageAlias + 0x300, 8, 8);
 
             // The app cannot address this kernel scratch cell directly.
             // Its 64-byte reserved span is inside the derived writable
@@ -482,11 +490,7 @@ typedef struct {
                 failure = @"reversible kernel scratch cell is unavailable";
                 break;
             }
-            message->data = scratchAddress;
-            message->extentData = scratchAddress;
-            message->extentSize = 8;
-            message->length = 8;
-            __sync_synchronize();
+            SocketSetRange(message, scratchAddress, 8, 8);
             if (recv(fds[1], &scratchBaseline, sizeof(scratchBaseline), MSG_PEEK | MSG_DONTWAIT) != sizeof(scratchBaseline)) {
                 failure = @"socket carrier did not read kernel scratch";
                 break;
@@ -494,27 +498,23 @@ typedef struct {
             scratchSaved = YES;
             uint64_t scratchChanged = scratchBaseline ^ UINT64_C(0x0101010101010101);
             scratchNeedsRestore = YES;
-            message->length = 0;
-            __sync_synchronize();
+            SocketSetRange(message, scratchAddress, 8, 0);
             if (send(fds[0], &scratchChanged, sizeof(scratchChanged), MSG_DONTWAIT) != sizeof(scratchChanged)) {
                 failure = @"socket carrier did not write kernel scratch";
                 break;
             }
-            message->length = 8;
-            __sync_synchronize();
+            SocketSetRange(message, scratchAddress, 8, 8);
             value = 0;
             if (recv(fds[1], &value, sizeof(value), MSG_PEEK | MSG_DONTWAIT) != sizeof(value) || value != scratchChanged) {
                 failure = @"socket carrier kernel write did not read back";
                 break;
             }
-            message->length = 0;
-            __sync_synchronize();
+            SocketSetRange(message, scratchAddress, 8, 0);
             if (send(fds[0], &scratchBaseline, sizeof(scratchBaseline), MSG_DONTWAIT) != sizeof(scratchBaseline)) {
                 failure = @"socket carrier did not restore kernel scratch";
                 break;
             }
-            message->length = 8;
-            __sync_synchronize();
+            SocketSetRange(message, scratchAddress, 8, 8);
             value = 0;
             if (recv(fds[1], &value, sizeof(value), MSG_PEEK | MSG_DONTWAIT) != sizeof(value) || value != scratchBaseline) {
                 failure = @"socket carrier kernel restore did not read back";
@@ -525,19 +525,12 @@ typedef struct {
             // Socket writes raise the receive byte count. Before the public
             // API starts, return it to eight bytes so the paired sender keeps
             // its original capacity.
-            message->data = socketAddress + 0x70;
-            message->extentData = socketAddress + 0x70;
-            message->extentSize = 8;
-            message->length = 0;
-            __sync_synchronize();
+            SocketSetRange(message, socketAddress + 0x70, 8, 0);
             if (send(fds[0], &savedQueue[0], 8, MSG_DONTWAIT) != 8) {
                 failure = @"socket carrier count normalization failed";
                 break;
             }
-            message->data = pageAlias + 0x300;
-            message->extentData = pageAlias + 0x300;
-            message->length = 8;
-            __sync_synchronize();
+            SocketSetRange(message, pageAlias + 0x300, 8, 8);
             value = 0;
             if (recv(fds[1], &value, 8, MSG_PEEK | MSG_DONTWAIT) != 8 || value != originalMarker) {
                 failure = @"socket carrier normalization read failed";
@@ -555,14 +548,9 @@ typedef struct {
         }
         if (scratchNeedsRestore && scratchSaved && setupWrites == 0x3f && page != MAP_FAILED && fds[0] >= 0 && fds[1] >= 0) {
             KRWSocketMessageHeader* message = (KRWSocketMessageHeader*)((uint8_t*)page + 0x100);
-            message->data = scratchAddress;
-            message->extentData = scratchAddress;
-            message->extentSize = 8;
-            message->length = 0;
-            __sync_synchronize();
+            SocketSetRange(message, scratchAddress, 8, 0);
             if (send(fds[0], &scratchBaseline, 8, MSG_DONTWAIT) == 8) {
-                message->length = 8;
-                __sync_synchronize();
+                SocketSetRange(message, scratchAddress, 8, 8);
                 uint64_t observedScratch = 0;
                 scratchRestored = recv(fds[1], &observedScratch, 8, MSG_PEEK | MSG_DONTWAIT) == 8 && observedScratch == scratchBaseline;
                 scratchNeedsRestore = !scratchRestored;
@@ -585,19 +573,7 @@ typedef struct {
             // return the count to zero. No fake message may remain at close.
             if (setupWrites == 0x3f && page != MAP_FAILED && fds[0] >= 0 && fds[1] >= 0) {
                 KRWSocketMessageHeader* message = (KRWSocketMessageHeader*)((uint8_t*)page + 0x100);
-                uint64_t finalQueue[6];
-                memcpy(finalQueue, savedQueue, sizeof(finalQueue));
-                finalQueue[0] = (savedQueue[0] & UINT64_C(0xffffffff00000000)) | (uint32_t)(0U - (uint32_t)sizeof(finalQueue));
-                message->data = socketAddress + 0x70;
-                message->extentData = socketAddress + 0x70;
-                message->extentSize = sizeof(finalQueue);
-                message->length = 0;
-                __sync_synchronize();
-                if (send(fds[0], finalQueue, sizeof(finalQueue), 0) == sizeof(finalQueue)) {
-                    uint8_t unused = 0;
-                    ssize_t drained = recv(fds[1], &unused, 1, MSG_DONTWAIT);
-                    queueRestored = drained == -1 && (errno == EAGAIN || errno == EWOULDBLOCK);
-                }
+                queueRestored = SocketRestoreQueue(message, fds, socketAddress, savedQueue, 0);
             }
             if (!queueRestored && setupWrites) {
                 // ANE remains active until activation succeeds. On setup failure,
@@ -651,11 +627,7 @@ typedef struct {
         // most eight bytes and never crosses its 16 KiB page boundary.
         size_t pageLeft = kSocketPageSize - (cursor & (kSocketPageSize - 1));
         size_t amount = MIN(remaining, MIN((size_t)8, pageLeft));
-        message->data = cursor;
-        message->extentData = cursor;
-        message->extentSize = (uint32_t)amount;
-        message->length = (int32_t)amount;
-        __sync_synchronize();
+        SocketSetRange(message, cursor, (uint32_t)amount, (int32_t)amount);
         ssize_t copied = recv(_socket.fds[1], destination, amount, MSG_PEEK | MSG_DONTWAIT);
         if (copied != (ssize_t)amount) {
             return [self fail:[NSString stringWithFormat:@"stable socket read copied %zd of %zu bytes at %@ errno=%d", copied, amount, KRWHex64(cursor), errno] code:90 error:error];
@@ -672,21 +644,13 @@ typedef struct {
         return [self fail:@"stable socket store has an invalid chunk" code:91 error:error];
     }
     KRWSocketMessageHeader* message = (KRWSocketMessageHeader*)((uint8_t*)_socket.page + 0x100);
-    message->data = address;
-    message->extentData = address;
-    message->extentSize = (uint32_t)size;
-    message->length = 0;
-    __sync_synchronize();
+    SocketSetRange(message, address, (uint32_t)size, 0);
     ssize_t written = send(_socket.fds[0], input, size, MSG_DONTWAIT);
 
     // A successful append raises the receive byte count. Copying the saved
     // high-water word back into the queue and letting the kernel add eight
     // keeps the byte count at eight for the next operation.
-    message->data = _socket.kernelSocket + 0x70;
-    message->extentData = _socket.kernelSocket + 0x70;
-    message->extentSize = 8;
-    message->length = 0;
-    __sync_synchronize();
+    SocketSetRange(message, _socket.kernelSocket + 0x70, 8, 0);
     ssize_t normalized = send(_socket.fds[0], &_socket.savedQueue[0], 8, MSG_DONTWAIT);
     if (written != (ssize_t)size || normalized != 8) {
         return [self fail:[NSString stringWithFormat:@"stable socket store copied %zd of %zu bytes, count reset %zd of 8 at %@ errno=%d", written, size, normalized, KRWHex64(address), errno]
@@ -755,20 +719,8 @@ typedef struct {
     // 48-byte count update returns the receive count to zero.
     if (!_socket.queueRestored) {
         KRWSocketMessageHeader* message = (KRWSocketMessageHeader*)((uint8_t*)_socket.page + 0x100);
-        uint64_t finalQueue[6];
-        memcpy(finalQueue, _socket.savedQueue, sizeof(finalQueue));
-        finalQueue[0] = (_socket.savedQueue[0] & UINT64_C(0xffffffff00000000)) | (uint32_t)(0U - (uint32_t)sizeof(finalQueue));
-        message->data = _socket.kernelSocket + 0x70;
-        message->extentData = _socket.kernelSocket + 0x70;
-        message->extentSize = sizeof(finalQueue);
-        message->length = 0;
-        __sync_synchronize();
-        if (send(_socket.fds[0], finalQueue, sizeof(finalQueue), MSG_DONTWAIT) != sizeof(finalQueue)) {
+        if (!SocketRestoreQueue(message, _socket.fds, _socket.kernelSocket, _socket.savedQueue, MSG_DONTWAIT)) {
             return [self fail:@"stable socket queue restore send failed; carrier retained" code:93 error:error];
-        }
-        uint8_t unused = 0;
-        if (recv(_socket.fds[1], &unused, 1, MSG_DONTWAIT) != -1 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
-            return [self fail:@"stable socket queue is not empty; carrier retained" code:93 error:error];
         }
         _socket.queueRestored = YES;
     }
