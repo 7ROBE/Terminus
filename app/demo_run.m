@@ -2,7 +2,6 @@
 #import "demo_target.h"
 #import "krw.h"
 #import "krw_private.h"
-#import "remotecall.h"
 #import "remotecall/duo_milestone.h"
 #import "remotecall/duo_worker_io.h"
 
@@ -12,13 +11,7 @@ static void DemoLog(NSString* line) {
     NSLog(@"[Demo] %@", line);
 }
 
-static BOOL RunRemoteCall(RCDemoTarget target) {
-    if (target == RCDemoTargetLegacy) {
-        int status = rc_run();
-        if (status) DemoLog([NSString stringWithFormat:@"RemoteCall failed: %d", status]);
-        return status == 0;
-    }
-
+static BOOL RunRemoteCall(void) {
     RCDuoWorkerIO io = {0};
     NSError* error = nil;
     BOOL attached = RCDuoWorkerIOConnect(&io, &error) && krw_duo_attach_worker_io(&io, &error);
@@ -30,7 +23,7 @@ static BOOL RunRemoteCall(RCDemoTarget target) {
         krw_transport_quiesce(180000);
         RCDuoWorkerIOClose(&io);
     }
-    if (!passed) DemoLog([NSString stringWithFormat:@"Duo RemoteCall failed: %@", error.localizedDescription ?: @"unknown error"]);
+    if (!passed) DemoLog([NSString stringWithFormat:@"RemoteCall failed: %@", error.localizedDescription ?: @"unknown error"]);
     return passed;
 }
 
@@ -85,10 +78,9 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
       }
       DemoLog([NSString stringWithFormat:@"SpringBoard pid=%d", springBoardPID]);
 
-      BOOL duo = target == RCDemoTargetDuo;
-      BOOL passed = RunRemoteCall(target);
+      BOOL passed = RunRemoteCall();
       // An unsafe backend still owns live kernel state. Keep it intact until reboot.
-      if ((duo && krw_duo_worker_io_quarantined()) || (!duo && rc_session_unsafe())) {
+      if (krw_duo_worker_io_quarantined()) {
           DemoLog(@"RemoteCall retained unsafe kernel state; reboot required");
           passed = NO;
       } else if (krw_deinit() != KRWStatusOK) {

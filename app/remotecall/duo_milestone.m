@@ -125,6 +125,7 @@ enum {
 typedef struct {
     uint32_t localSharedCacheSlide;
     uint32_t targetSharedCacheSlide;
+    BOOL translateSharedCache;
 } RCDuoAddressSpace;
 
 static void RCDuoHelperExitTrampoline(void* rawResult) {
@@ -641,6 +642,14 @@ cleanup:
 
 static BOOL RCDuoTranslateSharedCacheAddress(RCDuoAddressSpace* space, uint64_t localAddress, BOOL requireImageSlide, uint64_t* targetAddress, NSError** error, NSString* label) {
     uint64_t canonical = localAddress & kDuoUserVAMask;
+    if (!space->translateSharedCache) {
+        if (!canonical || canonical > kDuoUserVAMask) {
+            if (error) *error = RCError(164, [NSString stringWithFormat:@"invalid shared-cache address for %@", label]);
+            return NO;
+        }
+        *targetAddress = canonical;
+        return YES;
+    }
     uint32_t localSlide = space->localSharedCacheSlide;
     uint32_t targetSlide = space->targetSharedCacheSlide;
     if (!canonical || localSlide == UINT32_MAX || targetSlide == UINT32_MAX || (localSlide & 0x3fff) != 0 || (targetSlide & 0x3fff) != 0 || canonical < localSlide) {
@@ -793,11 +802,11 @@ static BOOL RCDuoRunOverlay(RCDuoAddressSpace* space, uint64_t targetThread, uin
 }
 static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     if (gRCDuoWorkerIOQuarantined) {
-        if (error) *error = RCError(2, @"a previous Duo call retained unsafe kernel state; reboot required");
+        if (error) *error = RCError(2, @"a previous RemoteCall retained unsafe kernel state; reboot required");
         return NO;
     }
     if (!krw_duo_remotecall_milestone_is_supported()) {
-        if (error) *error = RCError(1, @"RemoteCall requires a resolved Duo layout");
+        if (error) *error = RCError(1, @"RemoteCall requires a resolved layout");
         return NO;
     }
     if (!krw_is_ready()) {
@@ -805,7 +814,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         return NO;
     }
     if (!krw_uses_socket_carrier()) {
-        if (error) *error = RCError(2, @"42-bit RemoteCall requires the verified socket carrier");
+        if (error) *error = RCError(2, @"RemoteCall requires the verified socket carrier");
         return NO;
     }
     KRWInfo info = krw_info();
@@ -813,7 +822,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     // authenticated live worker here so each read, write, and quiesce in this
     // call reaches the worker session selected during its initialization.
     if (!gRCDuoWorkerIO || !gRCDuoWorkerIO->state || gRCDuoWorkerIO->pendingScript || gRCDuoWorkerIO->slide != info.kernelSlide || gRCDuoWorkerIO->base != info.kernelBase) {
-        if (error) *error = RCError(68, @"Duo RemoteCall requires an authenticated worker I/O session on this boot");
+        if (error) *error = RCError(68, @"RemoteCall requires an authenticated worker I/O session on this boot");
         return NO;
     }
     const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
@@ -862,8 +871,9 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         operationError = RCError(24, taskReason ?: @"process task lookup failed");
         goto cleanup;
     }
-    if (!RCRead32(selfTask + o->task_shared_region_slide, &selfSharedCacheSlide, &operationError, @"remote-call self shared-cache slide") ||
-        !RCRead32(targetTask + o->task_shared_region_slide, &targetSharedCacheSlide, &operationError, @"remote-call target shared-cache slide")) {
+    BOOL translateSharedCache = o->task_shared_region_slide != 0;
+    if (translateSharedCache && (!RCRead32(selfTask + o->task_shared_region_slide, &selfSharedCacheSlide, &operationError, @"remote-call self shared-cache slide") ||
+                                 !RCRead32(targetTask + o->task_shared_region_slide, &targetSharedCacheSlide, &operationError, @"remote-call target shared-cache slide"))) {
         goto cleanup;
     }
 
@@ -949,6 +959,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     }
     addressSpace.localSharedCacheSlide = selfSharedCacheSlide;
     addressSpace.targetSharedCacheSlide = targetSharedCacheSlide;
+    addressSpace.translateSharedCache = translateSharedCache;
     uint64_t targetGetpid = 0;
     if (!RCDuoTranslateSharedCacheAddress(&addressSpace, (uint64_t)(uintptr_t)getpidSymbol, YES, &targetGetpid, &operationError, @"getpid")) goto cleanup;
     RCLog(logger, @"RC DUO ADDRESS_MAP self_slide=0x%08x target_slide=0x%08x target_getpid=0x%016llx", selfSharedCacheSlide, targetSharedCacheSlide, targetGetpid);
@@ -1122,7 +1133,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         goto cleanup;
     }
     if (!overlayPassed) {
-        if (!operationError) operationError = RCError(167, @"Duo RemoteCall overlay failed");
+        if (!operationError) operationError = RCError(167, @"RemoteCall overlay failed");
         goto cleanup;
     }
 
@@ -1281,7 +1292,7 @@ cleanup:
     }
     if (!actionsMayBeInstalled) RCDestroyPort(exceptionPort);
     if (!success && error) {
-        *error = operationError ?: RCError(99, @"Duo RemoteCall failed");
+        *error = operationError ?: RCError(99, @"RemoteCall failed");
     }
     if (!success) {
         RCLog(logger, @"RC DUO FAIL error=%@", operationError.localizedDescription ?: @"unknown");
