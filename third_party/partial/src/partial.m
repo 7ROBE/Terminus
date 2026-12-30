@@ -2,7 +2,7 @@
 
 #import <zlib.h>
 
-static NSString *const ZipErrorDomain = @"com.0xjohnny.partial";
+static NSString* const ZipErrorDomain = @"com.0xjohnny.partial";
 static const uint64_t ZipMaxEntryBytes = 512ULL << 20;
 
 // ZIP records store byte offsets and sizes from the start of the remote
@@ -110,39 +110,29 @@ enum {
     ZipMethodDeflate = 8,
 };
 
-static void SetZipError(NSError **output, NSString *format, ...)
-    NS_FORMAT_FUNCTION(2, 3);
+static void SetZipError(NSError** output, NSString* format, ...) NS_FORMAT_FUNCTION(2, 3);
 
-static void SetZipError(NSError **output, NSString *format, ...)
-{
+static void SetZipError(NSError** output, NSString* format, ...) {
     if (!output) return;
     va_list arguments;
     va_start(arguments, format);
-    NSString *message =
-        [[NSString alloc] initWithFormat:format arguments:arguments];
+    NSString* message = [[NSString alloc] initWithFormat:format arguments:arguments];
     va_end(arguments);
-    *output = [NSError errorWithDomain:ZipErrorDomain code:1
-        userInfo:@{NSLocalizedDescriptionKey: message}];
+    *output = [NSError errorWithDomain:ZipErrorDomain code:1 userInfo:@{NSLocalizedDescriptionKey : message}];
 }
 
-static BOOL AddBytes(uint64_t first, uint64_t second, uint64_t *sum)
-{
+static BOOL AddBytes(uint64_t first, uint64_t second, uint64_t* sum) {
     return !__builtin_add_overflow(first, second, sum);
 }
 
-static BOOL ReadField(const uint8_t **cursor, const uint8_t *end,
-                      void *output, size_t size)
-{
+static BOOL ReadField(const uint8_t** cursor, const uint8_t* end, void* output, size_t size) {
     if ((size_t)(end - *cursor) < size) return NO;
     memcpy(output, *cursor, size);
     *cursor += size;
     return YES;
 }
 
-static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
-                           size_t extraSize, ZipEntry *entry,
-                           NSError **error)
-{
+static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t* extra, size_t extraSize, ZipEntry* entry, NSError** error) {
     *entry = (ZipEntry){
         .compressedSize = file.compressedSize,
         .uncompressedSize = file.uncompressedSize,
@@ -152,12 +142,10 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
         .method = file.method,
     };
     uint32_t disk = file.disk;
-    BOOL needs64 = entry->compressedSize == UINT32_MAX ||
-        entry->uncompressedSize == UINT32_MAX ||
-        entry->localOffset == UINT32_MAX || disk == UINT16_MAX;
+    BOOL needs64 = entry->compressedSize == UINT32_MAX || entry->uncompressedSize == UINT32_MAX || entry->localOffset == UINT32_MAX || disk == UINT16_MAX;
 
-    const uint8_t *cursor = extra;
-    const uint8_t *end = extra + extraSize;
+    const uint8_t* cursor = extra;
+    const uint8_t* end = extra + extraSize;
     BOOL found64 = NO;
     while (needs64 && (size_t)(end - cursor) >= sizeof(ZipExtra)) {
         ZipExtra field = {0};
@@ -168,16 +156,11 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
             return NO;
         }
         if (field.identifier == Zip64ExtraIdentifier) {
-            const uint8_t *fieldEnd = cursor + field.size;
+            const uint8_t* fieldEnd = cursor + field.size;
             found64 = YES;
-            if ((entry->uncompressedSize == UINT32_MAX &&
-                 !ReadField(&cursor, fieldEnd, &entry->uncompressedSize, 8)) ||
-                (entry->compressedSize == UINT32_MAX &&
-                 !ReadField(&cursor, fieldEnd, &entry->compressedSize, 8)) ||
-                (entry->localOffset == UINT32_MAX &&
-                 !ReadField(&cursor, fieldEnd, &entry->localOffset, 8)) ||
-                (disk == UINT16_MAX &&
-                 !ReadField(&cursor, fieldEnd, &disk, 4))) {
+            if ((entry->uncompressedSize == UINT32_MAX && !ReadField(&cursor, fieldEnd, &entry->uncompressedSize, 8)) ||
+                (entry->compressedSize == UINT32_MAX && !ReadField(&cursor, fieldEnd, &entry->compressedSize, 8)) ||
+                (entry->localOffset == UINT32_MAX && !ReadField(&cursor, fieldEnd, &entry->localOffset, 8)) || (disk == UINT16_MAX && !ReadField(&cursor, fieldEnd, &disk, 4))) {
                 SetZipError(error, @"ZIP64 entry is incomplete");
                 return NO;
             }
@@ -197,36 +180,31 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
         SetZipError(error, @"encrypted ZIP entries are unsupported");
         return NO;
     }
-    if (entry->method != ZipMethodStored &&
-        entry->method != ZipMethodDeflate) {
-        SetZipError(error, @"unsupported ZIP compression method %u",
-                    entry->method);
+    if (entry->method != ZipMethodStored && entry->method != ZipMethodDeflate) {
+        SetZipError(error, @"unsupported ZIP compression method %u", entry->method);
         return NO;
     }
     return YES;
 }
 
 @interface Partial ()
-@property(nonatomic, strong) NSURL *url;
-@property(nonatomic, strong) NSURLSession *session;
+@property(nonatomic, strong) NSURL* url;
+@property(nonatomic, strong) NSURLSession* session;
 @property(nonatomic) uint64_t archiveSize;
-@property(nonatomic, copy) NSDictionary<NSString *, NSValue *> *entries;
+@property(nonatomic, copy) NSDictionary<NSString*, NSValue*>* entries;
 @end
 
 @implementation Partial
 
-+ (instancetype)partialZipWithURL:(NSURL *)url error:(NSError **)error
-{
++ (instancetype)partialZipWithURL:(NSURL*)url error:(NSError**)error {
     return [[self alloc] initWithURL:url error:error];
 }
 
-- (instancetype)initWithURL:(NSURL *)url error:(NSError **)error
-{
+- (instancetype)initWithURL:(NSURL*)url error:(NSError**)error {
     self = [super init];
     if (!self) return nil;
     self.url = url;
-    NSURLSessionConfiguration *configuration =
-        NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    NSURLSessionConfiguration* configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.timeoutIntervalForRequest = 60;
     configuration.timeoutIntervalForResource = 180;
     self.session = [NSURLSession sessionWithConfiguration:configuration];
@@ -236,29 +214,22 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     return self;
 }
 
-- (NSData *)sendRequest:(NSURLRequest *)request
-               response:(NSHTTPURLResponse **)response
-                  error:(NSError **)error
-{
+- (NSData*)sendRequest:(NSURLRequest*)request response:(NSHTTPURLResponse**)response error:(NSError**)error {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    __block NSData *data = nil;
-    __block NSHTTPURLResponse *http = nil;
-    __block NSError *failure = nil;
-    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request
-        completionHandler:^(NSData *body, NSURLResponse *reply,
-                            NSError *requestError) {
-        data = body;
-        http = [reply isKindOfClass:NSHTTPURLResponse.class] ?
-            (NSHTTPURLResponse *)reply : nil;
-        failure = requestError;
-        dispatch_semaphore_signal(done);
-    }];
+    __block NSData* data = nil;
+    __block NSHTTPURLResponse* http = nil;
+    __block NSError* failure = nil;
+    NSURLSessionDataTask* task = [self.session dataTaskWithRequest:request
+                                                 completionHandler:^(NSData* body, NSURLResponse* reply, NSError* requestError) {
+                                                   data = body;
+                                                   http = [reply isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse*)reply : nil;
+                                                   failure = requestError;
+                                                   dispatch_semaphore_signal(done);
+                                                 }];
     [task resume];
-    if (dispatch_semaphore_wait(
-            done, dispatch_time(DISPATCH_TIME_NOW, 185 * NSEC_PER_SEC))) {
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 185 * NSEC_PER_SEC))) {
         [task cancel];
-        failure = [NSError errorWithDomain:NSURLErrorDomain
-            code:NSURLErrorTimedOut userInfo:nil];
+        failure = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
         data = nil;
     }
     if (response) *response = http;
@@ -266,17 +237,14 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     return data;
 }
 
-- (BOOL)loadArchiveSize:(NSError **)error
-{
-    NSMutableURLRequest *request =
-        [NSMutableURLRequest requestWithURL:self.url];
+- (BOOL)loadArchiveSize:(NSError**)error {
+    NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:self.url];
     request.HTTPMethod = @"HEAD";
-    NSHTTPURLResponse *response = nil;
-    NSError *failure = nil;
+    NSHTTPURLResponse* response = nil;
+    NSError* failure = nil;
     [self sendRequest:request response:&response error:&failure];
     int64_t length = response.expectedContentLength;
-    if (failure || response.statusCode < 200 || response.statusCode >= 300 ||
-        length <= 0) {
+    if (failure || response.statusCode < 200 || response.statusCode >= 300 || length <= 0) {
         if (error) {
             *error = failure;
             if (!*error) SetZipError(error, @"remote ZIP size is unavailable");
@@ -287,23 +255,17 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     return YES;
 }
 
-- (NSData *)dataAtOffset:(uint64_t)offset
-                    size:(uint64_t)size
-                   error:(NSError **)error
-{
+- (NSData*)dataAtOffset:(uint64_t)offset size:(uint64_t)size error:(NSError**)error {
     uint64_t end = 0;
-    if (size > NSUIntegerMax || !AddBytes(offset, size, &end) ||
-        end > self.archiveSize) {
+    if (size > NSUIntegerMax || !AddBytes(offset, size, &end) || end > self.archiveSize) {
         SetZipError(error, @"ZIP byte range is outside the archive");
         return nil;
     }
     if (size == 0) return NSData.data;
-    NSMutableURLRequest *request =
-        [NSMutableURLRequest requestWithURL:self.url];
-    [request setValue:[NSString stringWithFormat:@"bytes=%llu-%llu",
-        offset, end - 1] forHTTPHeaderField:@"Range"];
-    NSHTTPURLResponse *response = nil;
-    NSData *data = [self sendRequest:request response:&response error:error];
+    NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:self.url];
+    [request setValue:[NSString stringWithFormat:@"bytes=%llu-%llu", offset, end - 1] forHTTPHeaderField:@"Range"];
+    NSHTTPURLResponse* response = nil;
+    NSData* data = [self sendRequest:request response:&response error:error];
     if (!data) return nil;
     if (response.statusCode != 206 || data.length != (NSUInteger)size) {
         SetZipError(error, @"server returned an invalid ZIP byte range");
@@ -312,21 +274,16 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     return data;
 }
 
-- (BOOL)loadDirectory:(NSError **)error
-{
+- (BOOL)loadDirectory:(NSError**)error {
     uint64_t tailSize = MIN(self.archiveSize, UINT64_C(65557));
-    NSData *tail = [self dataAtOffset:self.archiveSize - tailSize
-                                size:tailSize error:error];
+    NSData* tail = [self dataAtOffset:self.archiveSize - tailSize size:tailSize error:error];
     if (!tail) return NO;
 
     ZipEnd end = {0};
     NSInteger endIndex = -1;
-    for (NSInteger index = (NSInteger)tail.length - (NSInteger)sizeof(end);
-         index >= 0; --index) {
-        memcpy(&end, (const uint8_t *)tail.bytes + index, sizeof(end));
-        if (end.signature == ZipEndSignature &&
-            (NSUInteger)index + sizeof(end) + end.commentLength ==
-                tail.length) {
+    for (NSInteger index = (NSInteger)tail.length - (NSInteger)sizeof(end); index >= 0; --index) {
+        memcpy(&end, (const uint8_t*)tail.bytes + index, sizeof(end));
+        if (end.signature == ZipEndSignature && (NSUInteger)index + sizeof(end) + end.commentLength == tail.length) {
             endIndex = index;
             break;
         }
@@ -341,18 +298,13 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     uint64_t directoryOffset = end.directoryOffset;
     if (endIndex >= (NSInteger)sizeof(Zip64Locator)) {
         Zip64Locator locator = {0};
-        memcpy(&locator, (const uint8_t *)tail.bytes + endIndex -
-               sizeof(locator), sizeof(locator));
+        memcpy(&locator, (const uint8_t*)tail.bytes + endIndex - sizeof(locator), sizeof(locator));
         if (locator.signature == Zip64LocatorSignature) {
             Zip64End end64 = {0};
-            NSData *data = [self dataAtOffset:locator.endOffset
-                                         size:sizeof(end64) error:error];
+            NSData* data = [self dataAtOffset:locator.endOffset size:sizeof(end64) error:error];
             if (!data) return NO;
             memcpy(&end64, data.bytes, sizeof(end64));
-            if (end64.signature != Zip64EndSignature ||
-                end64.recordSize < 44 || locator.diskCount != 1 ||
-                end64.disk != 0 || end64.directoryDisk != 0 ||
-                end64.diskRecords != end64.records) {
+            if (end64.signature != Zip64EndSignature || end64.recordSize < 44 || locator.diskCount != 1 || end64.disk != 0 || end64.directoryDisk != 0 || end64.diskRecords != end64.records) {
                 SetZipError(error, @"ZIP64 end record is invalid");
                 return NO;
             }
@@ -363,25 +315,17 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     }
     uint64_t directoryEnd = 0;
     uint64_t minimumSize = 0;
-    if (end.disk != 0 || end.directoryDisk != 0 ||
-        end.diskRecords != end.records ||
-        recordCount > NSUIntegerMax ||
-        __builtin_mul_overflow(recordCount,
-                               (uint64_t)sizeof(ZipCentralFile),
-                               &minimumSize) ||
-        minimumSize > directorySize ||
-        !AddBytes(directoryOffset, directorySize, &directoryEnd) ||
+    if (end.disk != 0 || end.directoryDisk != 0 || end.diskRecords != end.records || recordCount > NSUIntegerMax ||
+        __builtin_mul_overflow(recordCount, (uint64_t)sizeof(ZipCentralFile), &minimumSize) || minimumSize > directorySize || !AddBytes(directoryOffset, directorySize, &directoryEnd) ||
         directoryEnd > self.archiveSize) {
         SetZipError(error, @"ZIP central directory is invalid");
         return NO;
     }
 
-    NSData *directory = [self dataAtOffset:directoryOffset
-                                      size:directorySize error:error];
+    NSData* directory = [self dataAtOffset:directoryOffset size:directorySize error:error];
     if (!directory) return NO;
-    NSMutableDictionary<NSString *, NSValue *> *entries =
-        [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)recordCount];
-    const uint8_t *bytes = directory.bytes;
+    NSMutableDictionary<NSString*, NSValue*>* entries = [NSMutableDictionary dictionaryWithCapacity:(NSUInteger)recordCount];
+    const uint8_t* bytes = directory.bytes;
     NSUInteger cursor = 0;
     for (uint64_t index = 0; index < recordCount; ++index) {
         if (directory.length - cursor < sizeof(ZipCentralFile)) {
@@ -391,37 +335,27 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
         ZipCentralFile file = {0};
         memcpy(&file, bytes + cursor, sizeof(file));
         uint64_t recordSize = sizeof(file);
-        if (file.signature != ZipCentralSignature ||
-            !AddBytes(recordSize, file.nameLength, &recordSize) ||
-            !AddBytes(recordSize, file.extraLength, &recordSize) ||
-            !AddBytes(recordSize, file.commentLength, &recordSize) ||
-            recordSize > directory.length - cursor) {
+        if (file.signature != ZipCentralSignature || !AddBytes(recordSize, file.nameLength, &recordSize) || !AddBytes(recordSize, file.extraLength, &recordSize) ||
+            !AddBytes(recordSize, file.commentLength, &recordSize) || recordSize > directory.length - cursor) {
             SetZipError(error, @"ZIP central file record is invalid");
             return NO;
         }
-        NSString *name = [[NSString alloc]
-            initWithBytes:bytes + cursor + sizeof(file)
-                   length:file.nameLength
-                 encoding:NSUTF8StringEncoding];
+        NSString* name = [[NSString alloc] initWithBytes:bytes + cursor + sizeof(file) length:file.nameLength encoding:NSUTF8StringEncoding];
         ZipEntry entry = {0};
-        const uint8_t *extra =
-            bytes + cursor + sizeof(file) + file.nameLength;
-        if (!name || !NormalizeEntry(file, extra, file.extraLength,
-                                     &entry, error)) {
+        const uint8_t* extra = bytes + cursor + sizeof(file) + file.nameLength;
+        if (!name || !NormalizeEntry(file, extra, file.extraLength, &entry, error)) {
             if (!name) SetZipError(error, @"ZIP file name is not UTF-8");
             return NO;
         }
-        entries[name] = [NSValue value:&entry
-                          withObjCType:@encode(ZipEntry)];
+        entries[name] = [NSValue value:&entry withObjCType:@encode(ZipEntry)];
         cursor += (NSUInteger)recordSize;
     }
     self.entries = entries;
     return YES;
 }
 
-- (NSData *)getFileForPath:(NSString *)path error:(NSError **)error
-{
-    NSValue *value = self.entries[path];
+- (NSData*)getFileForPath:(NSString*)path error:(NSError**)error {
+    NSValue* value = self.entries[path];
     if (!value) {
         SetZipError(error, @"ZIP entry %@ is missing", path);
         return nil;
@@ -430,31 +364,25 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     [value getValue:&entry size:sizeof(entry)];
     // shortcut: requested entries above 512 MiB exceed the app's safe memory
     // budget, stream the member if Apple ships a larger kernelcache.
-    if (entry.compressedSize > ZipMaxEntryBytes ||
-        entry.uncompressedSize > ZipMaxEntryBytes) {
+    if (entry.compressedSize > ZipMaxEntryBytes || entry.uncompressedSize > ZipMaxEntryBytes) {
         SetZipError(error, @"ZIP entry exceeds the 512 MiB memory limit");
         return nil;
     }
 
-    NSData *localData = [self dataAtOffset:entry.localOffset
-                                      size:sizeof(ZipLocalFile) error:error];
+    NSData* localData = [self dataAtOffset:entry.localOffset size:sizeof(ZipLocalFile) error:error];
     if (!localData) return nil;
     ZipLocalFile local = {0};
     memcpy(&local, localData.bytes, sizeof(local));
     uint64_t dataOffset = entry.localOffset;
-    if (local.signature != ZipLocalSignature ||
-        local.method != entry.method ||
-        !AddBytes(dataOffset, sizeof(local), &dataOffset) ||
-        !AddBytes(dataOffset, local.nameLength, &dataOffset) ||
+    if (local.signature != ZipLocalSignature || local.method != entry.method || !AddBytes(dataOffset, sizeof(local), &dataOffset) || !AddBytes(dataOffset, local.nameLength, &dataOffset) ||
         !AddBytes(dataOffset, local.extraLength, &dataOffset)) {
         SetZipError(error, @"ZIP local file record is invalid");
         return nil;
     }
-    NSData *compressed = [self dataAtOffset:dataOffset
-                                       size:entry.compressedSize error:error];
+    NSData* compressed = [self dataAtOffset:dataOffset size:entry.compressedSize error:error];
     if (!compressed) return nil;
 
-    NSData *output = nil;
+    NSData* output = nil;
     if (entry.method == ZipMethodStored) {
         if (entry.compressedSize != entry.uncompressedSize) {
             SetZipError(error, @"stored ZIP entry has unequal sizes");
@@ -462,10 +390,9 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
         }
         output = compressed;
     } else {
-        NSMutableData *inflated =
-            [NSMutableData dataWithLength:(NSUInteger)entry.uncompressedSize];
+        NSMutableData* inflated = [NSMutableData dataWithLength:(NSUInteger)entry.uncompressedSize];
         z_stream stream = {
-            .next_in = (Bytef *)compressed.bytes,
+            .next_in = (Bytef*)compressed.bytes,
             .avail_in = (uInt)compressed.length,
             .next_out = inflated.mutableBytes,
             .avail_out = (uInt)inflated.length,
@@ -473,8 +400,7 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
         int status = inflateInit2(&stream, -MAX_WBITS);
         if (status == Z_OK) status = inflate(&stream, Z_FINISH);
         inflateEnd(&stream);
-        if (status != Z_STREAM_END ||
-            stream.total_out != entry.uncompressedSize) {
+        if (status != Z_STREAM_END || stream.total_out != entry.uncompressedSize) {
             SetZipError(error, @"DEFLATE decompression failed (%d)", status);
             return nil;
         }
@@ -489,8 +415,7 @@ static BOOL NormalizeEntry(ZipCentralFile file, const uint8_t *extra,
     return output;
 }
 
-- (void)dealloc
-{
+- (void)dealloc {
     [self.session invalidateAndCancel];
 }
 

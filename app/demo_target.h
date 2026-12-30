@@ -64,23 +64,20 @@ typedef struct {
 
 /// Resolves and validates the current boot's RemoteCall layout. KRW must be
 /// active. The stable socket carrier is used when available.
-FOUNDATION_EXPORT BOOL RCDemoResolveTarget(
-    NSString * _Nullable * _Nullable error);
+FOUNDATION_EXPORT BOOL RCDemoResolveTarget(NSString* _Nullable* _Nullable error);
 FOUNDATION_EXPORT RCDemoTarget RCDemoCurrentTarget(void);
-FOUNDATION_EXPORT const RCDemoLayout * _Nullable RCDemoCurrentLayout(void);
+FOUNDATION_EXPORT const RCDemoLayout* _Nullable RCDemoCurrentLayout(void);
 
 /// Resolves a live proc object through the exact kernel's PID hash. The PID
 /// comes from user space. The returned address is a canonical kernel byte
 /// address for this boot.
-FOUNDATION_EXPORT BOOL RCDemoResolveProcByPID(
-    pid_t pid, uint64_t *proc, NSString * _Nullable * _Nullable error);
+FOUNDATION_EXPORT BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc, NSString* _Nullable* _Nullable error);
 
 /// Resolves the task owned by a proc through the live proc and proc_ro
 /// relationship. Both addresses are canonical kernel byte addresses.
-FOUNDATION_EXPORT BOOL RCDemoResolveTaskForProc(
-    uint64_t proc, uint64_t *task, NSString * _Nullable * _Nullable error);
+FOUNDATION_EXPORT BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task, NSString* _Nullable* _Nullable error);
 
 /// Finds a live process ID through libproc without a kernel list walk.
-FOUNDATION_EXPORT pid_t RCDemoPIDForName(const char *name);
+FOUNDATION_EXPORT pid_t RCDemoPIDForName(const char* name);
 
 NS_ASSUME_NONNULL_END

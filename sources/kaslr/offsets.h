@@ -55,16 +55,12 @@ typedef struct {
 } KRWKernelLayout;
 
 /* Selects an exact record. Unknown pairs fail before ANE starts. */
-int krw_offsets_find(const char *machine, const char *build,
-                     KRWKernelLayout *layout,
-                     char *reason, size_t reasonSize);
+int krw_offsets_find(const char* machine, const char* build, KRWKernelLayout* layout, char* reason, size_t reasonSize);
 
-int krw_offsets_validate(const KRWKernelLayout *layout,
-                         char *reason, size_t reasonSize);
+int krw_offsets_validate(const KRWKernelLayout* layout, char* reason, size_t reasonSize);
 
 #ifdef __cplusplus
 }
 #endif
 
 #endif
-

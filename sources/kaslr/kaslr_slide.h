@@ -2,13 +2,14 @@
 #define TERMINUS_KASLR_SLIDE_H
 
 #include <stdint.h>
+
 #include "offsets.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef void (*KSLideLogCallback)(void *context, const char *message);
+typedef void (*KSLideLogCallback)(void* context, const char* message);
 
 typedef enum {
     KSLideStatusPass = 0,
@@ -28,14 +29,9 @@ typedef struct {
 // Recover the current boot's slide using the freed-page disclosure. The
 // kernelcache must be the exact release image for the running machine/build;
 // it is checked against kern.uuid or kern.version before any grooming starts.
-KSLideStatus kslide_resolve(const char *kernelcachePath,
-                            const char *writableDirectory,
-                            unsigned timeoutSeconds,
-                            KSLideLogCallback callback,
-                            void *callbackContext,
-                            KSLideResult *result);
+KSLideStatus kslide_resolve(const char* kernelcachePath, const char* writableDirectory, unsigned timeoutSeconds, KSLideLogCallback callback, void* callbackContext, KSLideResult* result);
 
-const char *kslide_last_reason(void);
+const char* kslide_last_reason(void);
 
 #ifdef __cplusplus
 }

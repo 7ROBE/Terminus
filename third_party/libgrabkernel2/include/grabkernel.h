@@ -3,8 +3,6 @@
 
 #import <Foundation/Foundation.h>
 
-bool grab_kernelcache_for(NSString *os, NSString *build,
-                          NSString *machine, NSString *board,
-                          NSString *outputPath);
+bool grab_kernelcache_for(NSString* os, NSString* build, NSString* machine, NSString* board, NSString* outputPath);
 
 #endif

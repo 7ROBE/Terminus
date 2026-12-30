@@ -6,8 +6,7 @@ enum {
     KRWHWXNativeReadMapCount = 4,
     KRWHWXGenericReadPromotedMapCount = 2,
     KRWHWXGenericReadCommonMapCount = 2,
-    KRWHWXGenericReadPlaneCount =
-        KRWHWXGenericReadPromotedMapCount + KRWHWXGenericReadCommonMapCount,
+    KRWHWXGenericReadPlaneCount = KRWHWXGenericReadPromotedMapCount + KRWHWXGenericReadCommonMapCount,
     KRWHWXMaximumZeroMapPairs = 2,
     KRWHWXMaximumWriteValueCount = 3,
     KRWHWXExactWriteMapCount = 6,
@@ -25,10 +24,8 @@ typedef struct {
 // existing two-member common group. Symbol relocations are file-relative.
 typedef struct {
     NSUInteger promotedMapFileOffsets[KRWHWXGenericReadPromotedMapCount];
-    NSUInteger promotedPrefixRelocationFileOffsets[
-        KRWHWXGenericReadPromotedMapCount];
-    NSUInteger promotedGroupRelocationFileOffsets[
-        KRWHWXGenericReadPromotedMapCount];
+    NSUInteger promotedPrefixRelocationFileOffsets[KRWHWXGenericReadPromotedMapCount];
+    NSUInteger promotedGroupRelocationFileOffsets[KRWHWXGenericReadPromotedMapCount];
     NSUInteger commonMapFileOffsets[KRWHWXGenericReadCommonMapCount];
     uint32_t commonSymbol;
     NSUInteger commonInputIndex;
@@ -63,21 +60,11 @@ typedef struct {
     NSUInteger loadControlFileOffset;
 } KRWHWXExactWriteLayout;
 
-FOUNDATION_EXPORT BOOL KRWHWXSelectReadLayout(
-    const char *templateName,
-    BOOL native,
-    KRWHWXNativeReadLayout *nativeLayout,
-    KRWHWXGenericReadLayout *genericLayout,
-    NSString * _Nullable * _Nullable errorMessage);
+FOUNDATION_EXPORT BOOL KRWHWXSelectReadLayout(const char* templateName, BOOL native, KRWHWXNativeReadLayout* nativeLayout, KRWHWXGenericReadLayout* genericLayout,
+                                              NSString* _Nullable* _Nullable errorMessage);
 
-FOUNDATION_EXPORT BOOL KRWHWXSelectZeroLayout(
-    const char *templateName,
-    NSUInteger expectedPairCount,
-    KRWHWXZeroMapLayout *layout,
-    NSString * _Nullable * _Nullable errorMessage);
+FOUNDATION_EXPORT BOOL KRWHWXSelectZeroLayout(const char* templateName, NSUInteger expectedPairCount, KRWHWXZeroMapLayout* layout, NSString* _Nullable* _Nullable errorMessage);
 
-FOUNDATION_EXPORT void KRWHWXSelectWriteLayouts(
-    KRWHWXMaximumWriteLayout *maximumLayout,
-    KRWHWXExactWriteLayout *exactLayout);
+FOUNDATION_EXPORT void KRWHWXSelectWriteLayouts(KRWHWXMaximumWriteLayout* maximumLayout, KRWHWXExactWriteLayout* exactLayout);
 
 NS_ASSUME_NONNULL_END

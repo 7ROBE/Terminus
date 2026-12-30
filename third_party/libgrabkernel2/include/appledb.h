@@ -3,7 +3,6 @@
 
 #import <Foundation/Foundation.h>
 
-NSString *AppleDBFirmwareURL(NSString *os, NSString *build,
-                             NSString *machine, BOOL *isOTA);
+NSString* AppleDBFirmwareURL(NSString* os, NSString* build, NSString* machine, BOOL* isOTA);
 
 #endif

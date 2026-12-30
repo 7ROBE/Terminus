@@ -1,25 +1,19 @@
-#import "krw_api_internal.h"
 #import "krw_private.h"
+#import "krw_api_internal.h"
 
 #pragma mark - Bundled demo operations
 
-int krw_pid_hash_descriptor(uint64_t *address) {
-    NSRecursiveLock *lock = KRWAPILock();
+int krw_pid_hash_descriptor(uint64_t* address) {
+    NSRecursiveLock* lock = KRWAPILock();
     [lock lock];
     @try {
-        KRWContext *context = KRWAPIContext();
+        KRWContext* context = KRWAPIContext();
         uint64_t runtime = 0;
         if (!address) {
-            return KRWAPISetError(KRWStatusInvalidArgument,
-                                  @"missing PID-hash output");
+            return KRWAPISetError(KRWStatusInvalidArgument, @"missing PID-hash output");
         }
-        if (!context.primitiveActive ||
-            context->_target.socketPIDHashDescriptor == 0 ||
-            __builtin_add_overflow(
-                context->_target.socketPIDHashDescriptor,
-                context.slide, &runtime)) {
-            return KRWAPISetError(KRWStatusNotReady,
-                @"resolved PID-hash descriptor is unavailable");
+        if (!context.primitiveActive || context->_target.socketPIDHashDescriptor == 0 || __builtin_add_overflow(context->_target.socketPIDHashDescriptor, context.slide, &runtime)) {
+            return KRWAPISetError(KRWStatusNotReady, @"resolved PID-hash descriptor is unavailable");
         }
         *address = runtime;
         KRWAPIClearError();
@@ -28,49 +22,32 @@ int krw_pid_hash_descriptor(uint64_t *address) {
         [lock unlock];
     }
 }
-int krw_remotecall_stack_layout(KRWRemoteCallStackLayout *layout) {
-    NSRecursiveLock *lock = KRWAPILock();
+int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
+    NSRecursiveLock* lock = KRWAPILock();
     [lock lock];
     @try {
-        KRWContext *context = KRWAPIContext();
+        KRWContext* context = KRWAPIContext();
         uint64_t runtime = 0;
-        int32_t spill = context ?
-            (int32_t)context->_target.remoteCallTROSpillFromFP : 0;
+        int32_t spill = context ? (int32_t)context->_target.remoteCallTROSpillFromFP : 0;
         if (!layout) {
-            return KRWAPISetError(KRWStatusInvalidArgument,
-                                  @"missing RemoteCall layout output");
+            return KRWAPISetError(KRWStatusInvalidArgument, @"missing RemoteCall layout output");
         }
-        if (!context.primitiveActive ||
-            context->_target.remoteCallTROLockReturn == 0 || spill == 0 ||
-            context->_target.remoteCallThreadMutexOffset == 0 ||
-            context->_target.remoteCallThreadCtidOffset == 0 ||
-            context->_target.remoteCallThreadIPCActiveOffset == 0 ||
-            context->_target.remoteCallThreadASTOffset == 0 ||
-            context->_target.remoteCallTaskExcGuardOffset == 0 ||
-            ((context->_target.staticKernelBase >> 40) != 0xffffff &&
-             context->_target.remoteCallTaskSharedRegionSlideOffset == 0) ||
-            context->_target.remoteCallExceptionActionSize == 0 ||
-            __builtin_add_overflow(
-                context->_target.remoteCallTROLockReturn,
-                context.slide, &runtime)) {
-            return KRWAPISetError(KRWStatusNotReady,
-                @"resolved RemoteCall stack layout is unavailable");
+        if (!context.primitiveActive || context->_target.remoteCallTROLockReturn == 0 || spill == 0 || context->_target.remoteCallThreadMutexOffset == 0 ||
+            context->_target.remoteCallThreadCtidOffset == 0 || context->_target.remoteCallThreadIPCActiveOffset == 0 || context->_target.remoteCallThreadASTOffset == 0 ||
+            context->_target.remoteCallTaskExcGuardOffset == 0 || ((context->_target.staticKernelBase >> 40) != 0xffffff && context->_target.remoteCallTaskSharedRegionSlideOffset == 0) ||
+            context->_target.remoteCallExceptionActionSize == 0 || __builtin_add_overflow(context->_target.remoteCallTROLockReturn, context.slide, &runtime)) {
+            return KRWAPISetError(KRWStatusNotReady, @"resolved RemoteCall stack layout is unavailable");
         }
         *layout = (KRWRemoteCallStackLayout){
             .lockReturn = runtime,
             .spillFromFP = spill,
-            .threadMutexOffset =
-                context->_target.remoteCallThreadMutexOffset,
+            .threadMutexOffset = context->_target.remoteCallThreadMutexOffset,
             .threadCtidOffset = context->_target.remoteCallThreadCtidOffset,
-            .threadIPCActiveOffset =
-                context->_target.remoteCallThreadIPCActiveOffset,
+            .threadIPCActiveOffset = context->_target.remoteCallThreadIPCActiveOffset,
             .threadASTOffset = context->_target.remoteCallThreadASTOffset,
-            .taskExcGuardOffset =
-                context->_target.remoteCallTaskExcGuardOffset,
-            .taskSharedRegionSlideOffset =
-                context->_target.remoteCallTaskSharedRegionSlideOffset,
-            .exceptionActionSize =
-                context->_target.remoteCallExceptionActionSize,
+            .taskExcGuardOffset = context->_target.remoteCallTaskExcGuardOffset,
+            .taskSharedRegionSlideOffset = context->_target.remoteCallTaskSharedRegionSlideOffset,
+            .exceptionActionSize = context->_target.remoteCallExceptionActionSize,
         };
         KRWAPIClearError();
         return KRWStatusOK;
@@ -80,23 +57,19 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout *layout) {
 }
 
 int krw_kwrite64_exact(uint64_t address, uint64_t value) {
-    NSRecursiveLock *lock = KRWAPILock();
+    NSRecursiveLock* lock = KRWAPILock();
     [lock lock];
     @try {
-        KRWContext *context = KRWAPIContext();
+        KRWContext* context = KRWAPIContext();
         if (!context.primitiveActive) {
-            return KRWAPISetError(KRWStatusNotReady,
-                                  @"kwrite64_exact before krw_init");
+            return KRWAPISetError(KRWStatusNotReady, @"kwrite64_exact before krw_init");
         }
         if ([context isStableSocketCarrierActive]) {
             return krw_kwritebuf(address, &value, sizeof(value));
         }
-        NSError *error = nil;
+        NSError* error = nil;
         if (![context write64ExactAtAddress:address value:value error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed,
-                [NSString stringWithFormat:@"kwrite64_exact %@ failed: %@",
-                    KRWHex64(address),
-                    error.localizedDescription ?: context.lastError]);
+            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwrite64_exact %@ failed: %@", KRWHex64(address), error.localizedDescription ?: context.lastError]);
         }
         KRWAPIClearError();
         return KRWStatusOK;
@@ -106,29 +79,19 @@ int krw_kwrite64_exact(uint64_t address, uint64_t value) {
 }
 
 int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
-    NSRecursiveLock *lock = KRWAPILock();
+    NSRecursiveLock* lock = KRWAPILock();
     [lock lock];
     @try {
-        KRWContext *context = KRWAPIContext();
-        if (!context.primitiveActive ||
-            ![context isStableSocketCarrierActive]) {
-            return KRWAPISetError(KRWStatusNotReady,
-                @"no-readback write requires the active socket carrier");
+        KRWContext* context = KRWAPIContext();
+        if (!context.primitiveActive || ![context isStableSocketCarrierActive]) {
+            return KRWAPISetError(KRWStatusNotReady, @"no-readback write requires the active socket carrier");
         }
         if ((address & 7) != 0) {
-            return KRWAPISetError(KRWStatusInvalidArgument,
-                @"no-readback write requires an aligned 8-byte address");
+            return KRWAPISetError(KRWStatusInvalidArgument, @"no-readback write requires an aligned 8-byte address");
         }
-        NSError *error = nil;
-        if (![context socketCarrierStoreChunkAtAddress:address
-                                                  input:&value
-                                                   size:sizeof(value)
-                                                  error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed,
-                [NSString stringWithFormat:
-                    @"socket no-readback write %@ failed: %@",
-                    KRWHex64(address),
-                    error.localizedDescription ?: context.lastError]);
+        NSError* error = nil;
+        if (![context socketCarrierStoreChunkAtAddress:address input:&value size:sizeof(value) error:&error]) {
+            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"socket no-readback write %@ failed: %@", KRWHex64(address), error.localizedDescription ?: context.lastError]);
         }
         KRWAPIClearError();
         return KRWStatusOK;
@@ -138,31 +101,28 @@ int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
 }
 
 BOOL krw_uses_socket_carrier(void) {
-    NSRecursiveLock *lock = KRWAPILock();
+    NSRecursiveLock* lock = KRWAPILock();
     [lock lock];
     @try {
-        KRWContext *context = KRWAPIContext();
-        return context.primitiveActive &&
-            [context isStableSocketCarrierActive];
+        KRWContext* context = KRWAPIContext();
+        return context.primitiveActive && [context isStableSocketCarrierActive];
     } @finally {
         [lock unlock];
     }
 }
 
 int krw_transport_quiesce(uint32_t timeout_ms) {
-    NSRecursiveLock *lock = KRWAPILock();
+    NSRecursiveLock* lock = KRWAPILock();
     [lock lock];
     @try {
-        KRWContext *context = KRWAPIContext();
+        KRWContext* context = KRWAPIContext();
         if (!context) {
-            return KRWAPISetError(KRWStatusNotReady,
-                @"transport quiesce requested without a context");
+            return KRWAPISetError(KRWStatusNotReady, @"transport quiesce requested without a context");
         }
-        NSError *error = nil;
+        NSError* error = nil;
         NSTimeInterval timeout = (NSTimeInterval)timeout_ms / 1000.0;
         if (![context quiesceTransportWithTimeout:timeout error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed,
-                error.localizedDescription ?: @"ANE unload drain failed");
+            return KRWAPISetError(KRWStatusPrimitiveFailed, error.localizedDescription ?: @"ANE unload drain failed");
         }
         KRWAPIClearError();
         return KRWStatusOK;

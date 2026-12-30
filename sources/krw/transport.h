@@ -19,21 +19,17 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 @property(nonatomic) uint64_t programHandle;
 @property(nonatomic) uint32_t numInputs;
 @property(nonatomic) uint32_t numOutputs;
-@property(nonatomic, copy) NSString *errorChain;
-@property(nonatomic, strong, nullable) NSError *loadError;
+@property(nonatomic, copy) NSString* errorChain;
+@property(nonatomic, strong, nullable) NSError* loadError;
 @end
 
 @interface KRWTransport : NSObject
 
-- (BOOL)startForTarget:(const KRWTarget *)target error:(NSError **)error;
-- (nullable KRWModelLoadResult *)loadModelData:(NSData *)data
-                                     operation:(KRWModelOperation)operation
-                                         error:(NSError **)error;
-- (BOOL)acknowledgeObservedLoadResult:(KRWModelLoadResult *)result
-                                error:(NSError **)error;
+- (BOOL)startForTarget:(const KRWTarget*)target error:(NSError**)error;
+- (nullable KRWModelLoadResult*)loadModelData:(NSData*)data operation:(KRWModelOperation)operation error:(NSError**)error;
+- (BOOL)acknowledgeObservedLoadResult:(KRWModelLoadResult*)result error:(NSError**)error;
 - (void)setStopReadRetriesAfterObservedStore:(BOOL)enabled;
-- (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout
-                                 error:(NSError **)error;
+- (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout error:(NSError**)error;
 
 @end
 

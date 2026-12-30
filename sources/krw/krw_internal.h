@@ -1,5 +1,5 @@
-#import "krw.h"
 #import "hwx_layout.h"
+#import "krw.h"
 #import "krw_util.h"
 #import "target.h"
 #import "transport.h"
@@ -11,11 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 // The selected pair implements the complete public byte-range primitive. The
 // context owns it until teardown. Each function accesses exactly `size` bytes
 // at the caller-supplied kernel address and preserves neighboring bytes.
-typedef BOOL (*KRWReadPrimitive)(KRWContext *context, uint64_t address,
-                                 void *output, size_t size, NSError **error);
-typedef BOOL (*KRWWritePrimitive)(KRWContext *context, uint64_t address,
-                                  const void *input, size_t size,
-                                  NSError **error);
+typedef BOOL (*KRWReadPrimitive)(KRWContext* context, uint64_t address, void* output, size_t size, NSError** error);
+typedef BOOL (*KRWWritePrimitive)(KRWContext* context, uint64_t address, const void* input, size_t size, NSError** error);
 
 // One complete public kernel-buffer implementation. Selection always replaces
 // both callbacks together, so a caller cannot observe a read from one carrier
@@ -70,7 +67,7 @@ typedef struct {
 // descriptors, and unmaps the page.
 typedef struct {
     int fds[2];
-    void * _Nullable page;
+    void* _Nullable page;
     uint64_t kernelSocket;
     uint64_t savedQueue[6];
     BOOL active;
@@ -80,14 +77,14 @@ typedef struct {
 } KRWSocketCarrierState;
 
 @interface KRWContext : NSObject {
-@package
+   @package
     krw_log_block_t _logger;
-    KRWTransport *_transport;
-    NSData *_readTemplate;
-    NSData *_writeTemplate;
-    NSMutableData *_writeModelScratch;
-    NSData *_exactWriteTemplate;
-    NSData *_zeroTemplate;
+    KRWTransport* _transport;
+    NSData* _readTemplate;
+    NSData* _writeTemplate;
+    NSMutableData* _writeModelScratch;
+    NSData* _exactWriteTemplate;
+    NSData* _zeroTemplate;
     KRWHWXNativeReadLayout _nativeReadLayout;
     KRWHWXGenericReadLayout _genericReadLayout;
     KRWHWXZeroMapLayout _zeroMapLayout;
@@ -113,11 +110,11 @@ typedef struct {
 @property(nonatomic, readonly) uint64_t runtimeKernelBase;
 @property(nonatomic, readonly) uint64_t scratchAddress;
 @property(nonatomic, readonly, getter=isReady) BOOL ready;
-@property(nonatomic, readonly, copy) NSString *lastError;
+@property(nonatomic, readonly, copy) NSString* lastError;
 
 - (instancetype)initWithLogger:(nullable krw_log_block_t)logger;
-- (BOOL)initializeWithError:(NSError **)error;
-- (void)emit:(NSString *)line;
+- (BOOL)initializeWithError:(NSError**)error;
+- (void)emit:(NSString*)line;
 
 @end
 
@@ -129,72 +126,40 @@ typedef struct {
 @property(nonatomic, readonly, getter=isPrimitiveActive) BOOL primitiveActive;
 @property(nonatomic, readonly) uint64_t reversibleScratchBase;
 
-- (BOOL)fail:(NSString *)message code:(NSInteger)code error:(NSError **)error;
-- (BOOL)activatePrimitiveWithError:(NSError **)error;
-- (BOOL)teardownWithError:(NSError **)error;
-- (BOOL)readAtAddress:(uint64_t)address
-               output:(void *)output
-                 size:(size_t)size
-                error:(NSError **)error;
-- (BOOL)writeAtAddress:(uint64_t)address
-                 input:(const void *)input
-                  size:(size_t)size
-                 error:(NSError **)error;
-- (BOOL)aneWriteAtAddress:(uint64_t)address
-                    input:(const void *)input
-                     size:(size_t)size
-                    error:(NSError **)error;
-- (BOOL)beginBulkReadSessionWithError:(NSError **)error;
+- (BOOL)fail:(NSString*)message code:(NSInteger)code error:(NSError**)error;
+- (BOOL)activatePrimitiveWithError:(NSError**)error;
+- (BOOL)teardownWithError:(NSError**)error;
+- (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
+- (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
+- (BOOL)aneWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
+- (BOOL)beginBulkReadSessionWithError:(NSError**)error;
 - (void)selectRuntimePrimitives;
-- (BOOL)write64MaxAtAddress:(uint64_t)address
-                       value:(uint64_t)value
-                  loadResult:(KRWModelLoadResult * _Nullable * _Nullable)loadResult
-                       error:(NSError **)error;
-- (BOOL)write64MaxAtAddress:(uint64_t)address
-                       value:(uint64_t)value
-                       error:(NSError **)error;
-- (BOOL)zero64AtAddress:(uint64_t)address error:(NSError **)error;
-- (BOOL)zero64AtAddress:(uint64_t)address
-             loadResult:(KRWModelLoadResult * _Nullable * _Nullable)loadResult
-                  error:(NSError **)error;
-- (BOOL)aneRead64AtAddress:(uint64_t)address
-                     value:(uint64_t * _Nullable)value
-                     error:(NSError **)error;
-- (BOOL)write64ExactAtAddress:(uint64_t)address
-                         value:(uint64_t)value
-                         error:(NSError **)error;
+- (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(KRWModelLoadResult* _Nullable* _Nullable)loadResult error:(NSError**)error;
+- (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error;
+- (BOOL)zero64AtAddress:(uint64_t)address error:(NSError**)error;
+- (BOOL)zero64AtAddress:(uint64_t)address loadResult:(KRWModelLoadResult* _Nullable* _Nullable)loadResult error:(NSError**)error;
+- (BOOL)aneRead64AtAddress:(uint64_t)address value:(uint64_t* _Nullable)value error:(NSError**)error;
+- (BOOL)write64ExactAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error;
+- (BOOL)composedWrite64AtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error;
 - (BOOL)composedWrite64AtAddress:(uint64_t)address
-                            value:(uint64_t)value
-                            error:(NSError **)error;
-- (BOOL)composedWrite64AtAddress:(uint64_t)address
-                            value:(uint64_t)value
-                   zeroLoadResult:(KRWModelLoadResult * _Nullable * _Nullable)zeroLoadResult
-                    maxLoadResult:(KRWModelLoadResult * _Nullable * _Nullable)maxLoadResult
-                            error:(NSError **)error;
-- (BOOL)prepareExactWriteScratchWithError:(NSError **)error;
+                           value:(uint64_t)value
+                  zeroLoadResult:(KRWModelLoadResult* _Nullable* _Nullable)zeroLoadResult
+                   maxLoadResult:(KRWModelLoadResult* _Nullable* _Nullable)maxLoadResult
+                           error:(NSError**)error;
+- (BOOL)prepareExactWriteScratchWithError:(NSError**)error;
 - (BOOL)supportsStableSocketCarrier;
 - (BOOL)isStableSocketCarrierActive;
-- (BOOL)openStableSocketCarrierWithError:(NSError **)error;
+- (BOOL)openStableSocketCarrierWithError:(NSError**)error;
 - (void)markStableSocketCarrierANEStopped;
-- (BOOL)socketCarrierReadAtAddress:(uint64_t)address
-                           output:(void *)output
-                             size:(size_t)size
-                            error:(NSError **)error;
-- (BOOL)socketCarrierWriteAtAddress:(uint64_t)address
-                              input:(const void *)input
-                               size:(size_t)size
-                              error:(NSError **)error;
-- (BOOL)socketCarrierStoreChunkAtAddress:(uint64_t)address
-                                   input:(const void *)input
-                                    size:(size_t)size
-                                   error:(NSError **)error;
-- (BOOL)closeStableSocketCarrierWithError:(NSError **)error;
+- (BOOL)socketCarrierReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
+- (BOOL)socketCarrierWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
+- (BOOL)socketCarrierStoreChunkAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
+- (BOOL)closeStableSocketCarrierWithError:(NSError**)error;
 - (void)resetSocketCarrierState;
-- (BOOL)endBulkReadSessionWithError:(NSError **)error;
-- (BOOL)endBulkSessionIfActiveWithError:(NSError **)error;
+- (BOOL)endBulkReadSessionWithError:(NSError**)error;
+- (BOOL)endBulkSessionIfActiveWithError:(NSError**)error;
 - (BOOL)isBulkReadSessionActive;
-- (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout
-                              error:(NSError **)error;
+- (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout error:(NSError**)error;
 
 @end
 

@@ -5,14 +5,10 @@
 
 typedef RCDemoLayout KRWDuoRemoteCallOffsets;
 
-static inline const KRWDuoRemoteCallOffsets *
-KRWDuoRemoteCallOffsetsForCurrentTarget(void)
-{
-    return RCDemoCurrentTarget() == RCDemoTargetDuo ?
-        RCDemoCurrentLayout() : NULL;
+static inline const KRWDuoRemoteCallOffsets* KRWDuoRemoteCallOffsetsForCurrentTarget(void) {
+    return RCDemoCurrentTarget() == RCDemoTargetDuo ? RCDemoCurrentLayout() : NULL;
 }
 
-#define kKRWDuoRemoteCallOffsetsCurrent \
-    (*KRWDuoRemoteCallOffsetsForCurrentTarget())
+#define kKRWDuoRemoteCallOffsetsCurrent (*KRWDuoRemoteCallOffsetsForCurrentTarget())
 
 #endif
