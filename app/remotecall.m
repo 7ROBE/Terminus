@@ -1088,42 +1088,11 @@ static BOOL rc_session_start(rc_session *s, uint64_t thread, uint64_t tro,
     return YES;
 }
 
-// Re-arm the session after a stop(): the exception action installed by
-// rc_session_start still points at s->exPort, so only the guard is injected
-// again.  This lets a watchdog-monitored main thread return to its run loop
-// and check in between batches of remote calls; without it, watchdogd kills
-// SpringBoard after 60 seconds without a checkin.
-static BOOL rc_session_resume(rc_session *s)
-{
-    if (!s->exPort || !s->thread || !s->task || s->havePending) return NO;
-    if (!rc_inject_guard(s->thread, s->task)) return NO;
-    rc_exception_message exc;
-    if (!rc_wait_exception(s->exPort, &exc, 10000)) return NO;
-    if (exc.exception != RC_EXC_GUARD_TYPE) {
-        NSLog(@"[rc] session: resume unexpected exception %u", exc.exception);
-        rc_reply(&exc, &exc.threadState);
-        return NO;
-    }
-    s->original = exc.threadState;
-    s->haveOriginal = YES;
-    s->pending = exc;
-    s->havePending = YES;
-    NSLog(@"[rc] session: resumed (guard held), original pc=%#llx sp=%#llx",
-          s->original.__pc, s->original.__sp);
-    return YES;
-}
-
 // One remote call.  Consumes the parked fault, runs fn with up to 8 args,
 // captures the return value and re-parks the thread.
-// Core remote call.  data19, when given, overwrites x19..x28 in the reply
-// state; setjmp(env) stores exactly those registers at env+0x00..0x47 (the
-// x19..x28 slots are stored raw), which is how short argument data (UTF-8
-// keys, image names) is planted in the target without any memory-write
-// primitive.
-static uint64_t rc_session_call_core(rc_session *s, uint64_t fn,
-                                     const uint64_t *args, int nargs,
-                                     const uint64_t *data19, int ndata,
-                                     int timeoutMs)
+static uint64_t rc_session_call(rc_session *s, uint64_t fn,
+                                const uint64_t *args, int nargs,
+                                int timeoutMs)
 {
     if (!s->havePending) {
         if (!rc_wait_exception(s->exPort, &s->pending, timeoutMs)) return 0;
@@ -1133,7 +1102,6 @@ static uint64_t rc_session_call_core(rc_session *s, uint64_t fn,
     s->havePending = NO;
     rc_thread_state64 st = exc.threadState;
     for (int i = 0; i < nargs && i < 8; i++) st.__x[i] = args[i];
-    for (int i = 0; i < ndata && i < 10; i++) st.__x[19 + i] = data19[i];
     uint64_t pc = rc_callable_address(fn);
     st.__pc = pc;
     st.__lr = RC_FAKE_LR;
@@ -1152,20 +1120,6 @@ static uint64_t rc_session_call_core(rc_session *s, uint64_t fn,
     NSLog(@"[rc] call: fn=%#llx ret=%#llx pc=%#llx%s", pc, ret,
           exc2.threadState.__pc, clean ? "" : " (unexpected fault)");
     return ret;
-}
-
-static uint64_t rc_session_call(rc_session *s, uint64_t fn, const uint64_t *args,
-                                int nargs, int timeoutMs)
-{
-    return rc_session_call_core(s, fn, args, nargs, NULL, 0, timeoutMs);
-}
-
-static uint64_t rc_session_call_data(rc_session *s, uint64_t fn,
-                                     const uint64_t *args, int nargs,
-                                     const uint64_t *data19, int ndata,
-                                     int timeoutMs)
-{
-    return rc_session_call_core(s, fn, args, nargs, data19, ndata, timeoutMs);
 }
 
 // Restore the thread's original state (consumes the pending parked fault).
@@ -1191,33 +1145,17 @@ static void rc_session_stop(rc_session *s, int timeoutMs)
 // --- remote memory + SpringBoard UI demo -----------------------------------
 
 static uint64_t g_rcMsgSend;
-#define RC_CLASS_CACHE 16
-static uint64_t g_rcClassCache[RC_CLASS_CACHE];
-static const char *g_rcClassNames[RC_CLASS_CACHE];
-static int g_rcClassCount;
 
 static uint64_t rc_nsclass(const char *name)
 {
     extern Class objc_getClass(const char *);
     static int loaded;
     if (!loaded) {
-        dlopen("/System/Library/Frameworks/Foundation.framework/Foundation",
-               RTLD_NOW);
         dlopen("/System/Library/Frameworks/UIKit.framework/UIKit", RTLD_NOW);
-        dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
-               RTLD_NOW);
         loaded = 1;
-    }
-    for (int i = 0; i < g_rcClassCount; i++) {
-        if (!strcmp(g_rcClassNames[i], name)) return g_rcClassCache[i];
     }
     uint64_t c = (uint64_t)(uintptr_t)objc_getClass(name);
     NSLog(@"[rc] class %s = %#llx", name, c);
-    if (c && g_rcClassCount < RC_CLASS_CACHE) {
-        g_rcClassCache[g_rcClassCount] = c;
-        g_rcClassNames[g_rcClassCount] = name;
-        g_rcClassCount++;
-    }
     return c;
 }
 
@@ -1241,254 +1179,81 @@ static uint64_t rc_msg(rc_session *s, uint64_t recv, const char *sel,
     return r;
 }
 
-// --- SpringBoard overlay demo ----------------------------------------------
-//
-// Argument data is planted with setjmp(): the exception reply controls
-// x19..x28, and setjmp stores exactly those registers raw at env+0x00..0x47,
-// so each setjmp call writes 80 controlled bytes into the target.  Double
-// arguments (CGFloat / CFTimeInterval) are produced by difftime(), whose
-// return value stays in d0 across the exception round trip.
-
-#define RC_SPILL_BYTES   80
-#define RC_SPILL_STRIDE  0x50
-#define RC_TABLE_MAX     0x140
-#define RC_PHASE_PAUSE_US (12 * 1000 * 1000ULL)
-
 int rc_run(void)
 {
     int ok = 0;
-    NSLog(@"[rc] demo start");
     jbinfo_initialize_boot_constants();
 
-    pid_t livePid = RCDemoPIDForName("SpringBoard");
+    pid_t livePID = RCDemoPIDForName("SpringBoard");
     uint64_t proc = rc_proc_by_name("SpringBoard");
-    if (!proc) {
-        NSLog(@"[rc] demo: SpringBoard not found");
+    uint64_t task = proc ? proc_task(proc) : 0;
+    uint32_t pid = proc ? rc32_safe(proc + RC_LAYOUT->proc_pid) : 0;
+    uint64_t threads[16] = {0};
+    int threadCount = task ? rc_task_threads2(task, threads, 16) : 0;
+    uint64_t thread = threadCount > 0 ? threads[0] : 0;
+    uint64_t tro = thread ? rc_tro_of(thread) : 0;
+    if (!tro || pid != (uint32_t)livePID ||
+        RCDemoPIDForName("SpringBoard") != livePID) {
+        NSLog(@"[rc] SpringBoard target validation failed");
         return -1;
     }
-    uint64_t task = proc_task(proc);
-    uint32_t pid = rc32_safe(proc + RC_LAYOUT->proc_pid);
-    uint64_t threads[16];
-    int n = rc_task_threads2(task, threads, 16);
-    uint64_t thread = n > 0 ? threads[0] : 0;
-    uint64_t tro = thread ? rc_tro_of(thread) : 0;
-    NSLog(@"[rc] demo: proc=%#llx task=%#llx pid=%u threads=%d tro=%#llx",
-          proc, task, pid, n, tro);
-    if (n < 1 || !tro || pid != (uint32_t)livePid ||
-        RCDemoPIDForName("SpringBoard") != livePid) return -1;
 
     g_rcMsgSend = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "objc_msgSend");
-    uint64_t mallocFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "malloc");
-    uint64_t memsetFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "memset");
-    uint64_t setjmpFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "setjmp");
-    if (!setjmpFn) setjmpFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "_setjmp");
-    uint64_t difftimeFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "difftime");
-    uint64_t atofFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "atof");
-    NSLog(@"[rc] demo: setjmp=%#llx difftime=%#llx atof=%#llx", setjmpFn,
-          difftimeFn, atofFn);
-    if (!g_rcMsgSend || !mallocFn || !memsetFn || !setjmpFn || !difftimeFn ||
-        !atofFn) {
+    uint64_t getpidFn = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "getpid");
+    uint64_t difftimeFn =
+        (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "difftime");
+    uint64_t appClass = rc_nsclass("UIApplication");
+    uint64_t windowClass = rc_nsclass("UIWindow");
+    uint64_t colorClass = rc_nsclass("UIColor");
+    if (!g_rcMsgSend || !getpidFn || !difftimeFn ||
+        !appClass || !windowClass || !colorClass) {
         return -1;
     }
 
-    // Shared-cache constants/classes.  The linear timing function name is a
-    // CFString object in the shared cache, valid in the target too.
-    void *linearSym = dlsym(RTLD_DEFAULT, "kCAMediaTimingFunctionLinear");
-    uint64_t linearName = linearSym ? *(uint64_t *)linearSym : 0;
+    rc_session session;
+    if (!rc_session_start(&session, thread, tro, task)) return -1;
 
-    uint64_t appCls = rc_nsclass("UIApplication");
-    uint64_t winCls = rc_nsclass("UIWindow");
-    uint64_t imgCls = rc_nsclass("UIImage");
-    uint64_t ivCls = rc_nsclass("UIImageView");
-    uint64_t cfgCls = rc_nsclass("UIImageSymbolConfiguration");
-    uint64_t strCls = rc_nsclass("NSString");
-    uint64_t numCls = rc_nsclass("NSNumber");
-    uint64_t animCls = rc_nsclass("CABasicAnimation");
-    uint64_t timingCls = rc_nsclass("CAMediaTimingFunction");
-    if (!appCls || !winCls || !imgCls || !ivCls || !strCls || !numCls ||
-        !animCls) {
-        NSLog(@"[rc] demo: class resolution failed");
-        return -1;
+    uint64_t remotePID =
+        rc_session_call(&session, getpidFn, NULL, 0, 8000);
+    if (remotePID != pid) {
+        NSLog(@"[rc] remote getpid returned %llu, expected %u",
+              remotePID, pid);
+        goto out;
     }
 
-    // String table: the @2x logo's absolute path plus animation keys.
-    NSString *imgPath =
-        [[NSBundle mainBundle] pathForResource:@"revealer_squircle"
-                                        ofType:@"png"];
-    if (!imgPath.length) {
-        NSLog(@"[rc] demo: revealer_squircle.png missing from the app bundle");
-        return -1;
-    }
-    char table[RC_TABLE_MAX] = {0};
-    size_t len = 0;
-    const char *path = imgPath.fileSystemRepresentation;
-    size_t pathLen = strlen(path) + 1;
-    if (pathLen >= RC_TABLE_MAX) return -1;
-    memcpy(table, path, pathLen);
-    len = pathLen;
-    size_t offKeyX = len;
-    strcpy(table + len, "position.x"); len += sizeof("position.x");
-    size_t offKeyY = len;
-    strcpy(table + len, "position.y"); len += sizeof("position.y");
-    size_t offKeyBX = len;
-    strcpy(table + len, "x"); len += sizeof("x");
-    size_t offKeyBY = len;
-    strcpy(table + len, "y"); len += sizeof("y");
-    size_t offDurX = len;
-    strcpy(table + len, "2.4"); len += sizeof("2.4");
-    size_t offDurY = len;
-    strcpy(table + len, "3.2"); len += sizeof("3.2");
-    size_t offStar = len;
-    strcpy(table + len, "star.fill"); len += sizeof("star.fill");
-    if (len > RC_TABLE_MAX) return -1;
-    int spills = (int)((len + RC_SPILL_BYTES - 1) / RC_SPILL_BYTES);
-    NSLog(@"[rc] demo: table=%zu bytes spills=%d path=%s", len, spills, path);
+    uint64_t app =
+        rc_msg(&session, appClass, "sharedApplication", 0, 0, 0, 0, 0);
+    uint64_t windows =
+        rc_msg(&session, app, "windows", 0, 0, 0, 0, 0);
+    uint64_t host =
+        rc_msg(&session, windows, "firstObject", 0, 0, 0, 0, 0);
+    uint64_t scene =
+        rc_msg(&session, host, "windowScene", 0, 0, 0, 0, 0);
+    uint64_t window =
+        rc_msg(&session, windowClass, "alloc", 0, 0, 0, 0, 0);
+    window = rc_msg(&session, window, "initWithWindowScene:", 1,
+                    scene, 0, 0, 0);
+    uint64_t color =
+        rc_msg(&session, colorClass, "systemIndigoColor", 0, 0, 0, 0, 0);
+    if (!scene || !window || !color) goto out;
 
-    rc_session s;
-    if (!rc_session_start(&s, thread, tro, task)) {
-        NSLog(@"[rc] demo: session start failed");
-        return -1;
-    }
+    rc_msg(&session, window, "setBackgroundColor:", 1, color, 0, 0, 0);
+    rc_msg(&session, window, "setUserInteractionEnabled:", 1, 0, 0, 0, 0);
 
-    // ---- phase 1: scratch buffer, planted strings, overlay window ----
-    uint64_t buf = rc_session_call(&s, mallocFn, (uint64_t[]){0x400}, 1, 8000);
-    NSLog(@"[rc] demo: remote buf=%#llx", buf);
-    if (!buf) goto out;
-    rc_session_call(&s, memsetFn, (uint64_t[]){buf, 0, 0x400}, 3, 8000);
-    for (int i = 0; i < spills; i++) {
-        uint64_t data[10] = {0};
-        size_t chunk = len - (size_t)i * RC_SPILL_BYTES;
-        if (chunk > RC_SPILL_BYTES) chunk = RC_SPILL_BYTES;
-        memcpy(data, table + (size_t)i * RC_SPILL_BYTES, chunk);
-        rc_session_call_data(&s, setjmpFn,
-            (uint64_t[]){buf + (uint64_t)i * RC_SPILL_STRIDE}, 1, data, 10,
-            8000);
-    }
-
-    uint64_t app = rc_msg(&s, appCls, "sharedApplication", 0, 0, 0, 0, 0);
-    uint64_t wins = rc_msg(&s, app, "windows", 0, 0, 0, 0, 0);
-    uint64_t host = rc_msg(&s, wins, "firstObject", 0, 0, 0, 0, 0);
-    uint64_t scene = host ? rc_msg(&s, host, "windowScene", 0, 0, 0, 0, 0) : 0;
-    NSLog(@"[rc] demo: app=%#llx windows=%#llx host=%#llx scene=%#llx", app,
-          wins, host, scene);
-    if (!scene) goto out;
-    uint64_t win = rc_msg(&s, winCls, "alloc", 0, 0, 0, 0, 0);
-    win = rc_msg(&s, win, "initWithWindowScene:", 1, scene, 0, 0, 0);
-    if (!win) goto out;
-    rc_session_call(&s, difftimeFn, (uint64_t[]){1000000, 0}, 2, 8000);
-    rc_msg(&s, win, "setWindowLevel:", 0, 0, 0, 0, 0);
-    rc_msg(&s, win, "setUserInteractionEnabled:", 1, 0, 0, 0, 0);
-    NSLog(@"[rc] demo: phase 1 done, restoring for run-loop checkin");
-    rc_session_stop(&s, 8000);
-    usleep(RC_PHASE_PAUSE_US);
-    if (!rc_session_resume(&s)) goto out;
-
-    // ---- phase 2: image view ----
-    uint64_t pathStr = rc_msg(&s, strCls, "stringWithUTF8String:", 1,
-                              buf, 0, 0, 0);
-    uint64_t img = pathStr ?
-        rc_msg(&s, imgCls, "imageWithContentsOfFile:", 1, pathStr, 0, 0, 0) : 0;
-    if (!img) {
-        // Sandbox could not read the bundle: fall back to an SF Symbol so the
-        // demo still proves the chain end to end.
-        uint64_t sfName = rc_msg(&s, strCls, "stringWithUTF8String:", 1,
-                                 buf + offStar, 0, 0, 0);
-        uint64_t symCfg = 0;
-        if (cfgCls) {
-            rc_session_call(&s, difftimeFn, (uint64_t[]){100, 0}, 2, 8000);
-            symCfg = rc_msg(&s, cfgCls, "configurationWithPointSize:", 0,
-                            0, 0, 0, 0);
-        }
-        img = symCfg ?
-            rc_msg(&s, imgCls, "systemImageNamed:withConfiguration:", 2,
-                   sfName, symCfg, 0, 0) :
-            rc_msg(&s, imgCls, "systemImageNamed:", 1, sfName, 0, 0, 0);
-    }
-    NSLog(@"[rc] demo: path=%#llx img=%#llx", pathStr, img);
-    if (!img) goto out;
-    // The bundled PNG is 200x200 pixels: load it as a 2x image so the view
-    // is 100x100 points and the sprite is crisp on a 2x display.
-    if (imgCls) {
-        uint64_t cg = rc_msg(&s, img, "CGImage", 0, 0, 0, 0, 0);
-        if (cg) {
-            rc_session_call(&s, difftimeFn, (uint64_t[]){2, 0}, 2, 8000);
-            uint64_t scaled = rc_msg(&s, imgCls,
-                "imageWithCGImage:scale:orientation:", 2, cg, 0, 0, 0);
-            NSLog(@"[rc] demo: cg=%#llx scaled=%#llx", cg, scaled);
-            if (scaled) img = scaled;
-        }
-    }
-    uint64_t iv = rc_msg(&s, ivCls, "alloc", 0, 0, 0, 0, 0);
-    iv = rc_msg(&s, iv, "initWithImage:", 1, img, 0, 0, 0);
-    if (!iv) goto out;
-    rc_msg(&s, win, "addSubview:", 1, iv, 0, 0, 0);
-    uint64_t layer = rc_msg(&s, iv, "layer", 0, 0, 0, 0, 0);
-    uint64_t keyX = rc_msg(&s, strCls, "stringWithUTF8String:", 1,
-                           buf + offKeyX, 0, 0, 0);
-    uint64_t keyY = rc_msg(&s, strCls, "stringWithUTF8String:", 1,
-                           buf + offKeyY, 0, 0, 0);
-    uint64_t animX = keyX ? rc_msg(&s, animCls, "animationWithKeyPath:", 1,
-                                   keyX, 0, 0, 0) : 0;
-    uint64_t n50 = rc_msg(&s, numCls, "numberWithInt:", 1, 50, 0, 0, 0);
-    if (animX && n50) rc_msg(&s, animX, "setFromValue:", 1, n50, 0, 0, 0);
-    uint64_t n325 = rc_msg(&s, numCls, "numberWithInt:", 1, 325, 0, 0, 0);
-    NSLog(@"[rc] demo: phase 2 done, restoring for run-loop checkin");
-    rc_session_stop(&s, 8000);
-    usleep(RC_PHASE_PAUSE_US);
-    if (!rc_session_resume(&s)) goto out;
-
-    // ---- phase 3: configure, add, and reveal both bounces in one commit ----
-    if (animX && n325) rc_msg(&s, animX, "setToValue:", 1, n325, 0, 0, 0);
-    rc_session_call(&s, atofFn, (uint64_t[]){buf + offDurX}, 1, 8000);
-    if (animX) rc_msg(&s, animX, "setDuration:", 0, 0, 0, 0, 0);
-    rc_session_call(&s, difftimeFn, (uint64_t[]){1000000000, 0}, 2, 8000);
-    if (animX) rc_msg(&s, animX, "setRepeatDuration:", 0, 0, 0, 0, 0);
-    if (animX) rc_msg(&s, animX, "setAutoreverses:", 1, 1, 0, 0, 0);
-    uint64_t timing = 0;
-    if (timingCls && linearName) {
-        timing = rc_msg(&s, timingCls, "functionWithName:", 1, linearName,
-                        0, 0, 0);
-    }
-    if (animX && timing) {
-        rc_msg(&s, animX, "setTimingFunction:", 1, timing, 0, 0, 0);
-    }
-    uint64_t keyBX = rc_msg(&s, strCls, "stringWithUTF8String:", 1,
-                            buf + offKeyBX, 0, 0, 0);
-    // The horizontal animation is added in this final phase, in the same
-    // transaction that makes the window visible.  An animation committed
-    // while the window is still hidden is dropped by the target's repeated
-    // run-loop restores (device-observed: a hidden-commit X animation never
-    // ran, while the Y animation added together with setHidden: did).
-    uint64_t animY = keyY ? rc_msg(&s, animCls, "animationWithKeyPath:", 1,
-                                   keyY, 0, 0, 0) : 0;
-    if (animY && n50) rc_msg(&s, animY, "setFromValue:", 1, n50, 0, 0, 0);
-    uint64_t n617 = rc_msg(&s, numCls, "numberWithInt:", 1, 617, 0, 0, 0);
-    if (animY && n617) rc_msg(&s, animY, "setToValue:", 1, n617, 0, 0, 0);
-    rc_session_call(&s, atofFn, (uint64_t[]){buf + offDurY}, 1, 8000);
-    if (animY) rc_msg(&s, animY, "setDuration:", 0, 0, 0, 0, 0);
-    rc_session_call(&s, difftimeFn, (uint64_t[]){1000000000, 0}, 2, 8000);
-    if (animY) rc_msg(&s, animY, "setRepeatDuration:", 0, 0, 0, 0, 0);
-    if (animY) rc_msg(&s, animY, "setAutoreverses:", 1, 1, 0, 0, 0);
-    if (animY && timing) {
-        rc_msg(&s, animY, "setTimingFunction:", 1, timing, 0, 0, 0);
-    }
-    uint64_t keyBY = rc_msg(&s, strCls, "stringWithUTF8String:", 1,
-                            buf + offKeyBY, 0, 0, 0);
-    if (layer && animX && keyBX) {
-        rc_msg(&s, layer, "addAnimation:forKey:", 2, animX, keyBX, 0, 0);
-    }
-    if (layer && animY && keyBY) {
-        rc_msg(&s, layer, "addAnimation:forKey:", 2, animY, keyBY, 0, 0);
-    }
-    rc_msg(&s, win, "setHidden:", 1, 0, 0, 0, 0);
+    /* difftime returns the window level in floating-point register d0.
+     * The following Objective-C call consumes that value without changing it. */
+    rc_session_call(&session, difftimeFn,
+                    (uint64_t[]){1000000, 0}, 2, 8000);
+    rc_msg(&session, window, "setWindowLevel:", 0, 0, 0, 0, 0);
+    rc_msg(&session, window, "setHidden:", 1, 0, 0, 0, 0);
+    NSLog(@"[rc] RemoteCall passed: pid=%u window=%#llx color=indigo",
+          pid, window);
     ok = 1;
-    NSLog(@"[rc] demo: overlay installed win=%#llx iv=%#llx", win, iv);
 
 out:
-    if (s.exPort) {
-        if (s.havePending) rc_session_stop(&s, 8000);
-        mach_port_destruct(mach_task_self(), s.exPort, 0, 0);
+    if (session.exPort) {
+        if (session.havePending) rc_session_stop(&session, 8000);
+        mach_port_destruct(mach_task_self(), session.exPort, 0, 0);
     }
-    NSLog(@"[rc] demo done ok=%d", ok);
     return ok ? 0 : -1;
 }

@@ -9,7 +9,7 @@ not susceptible to this bug.
 
 The Terminus app contains two actions. `KRW POC` initializes and verifies the
 kernel primitive. `REMOTECALL` initializes the same primitive and installs the
-SpringBoard overlay demonstration.
+SpringBoard RemoteCall demonstration.
 
 ## Device support
 
@@ -86,16 +86,13 @@ closes the sockets, and unlocks and unmaps the page.
 
 ## RemoteCall
 
-The app's RemoteCall action installs an animated SpringBoard overlay that
-remains active after Terminus exits.
-It resolves the process, task, thread, IPC and exception-action layout from the
-exact kernel and live kernel objects. The 42-bit path uses only the socket after
-initialization. Before exit, it calls XNU again with a null exception port and
-verifies that every selected action entry has a zero port.
+The app's RemoteCall action calls `getpid` inside SpringBoard and checks the
+returned process ID. It then creates an indigo SpringBoard window as a visible
+proof. The window remains active after Terminus exits. The 42-bit path uses
+only the socket after initialization. Before exit, it calls XNU again with a
+null exception port and verifies that every selected action entry has a zero
+port.
 
-An iPhone 18 Pro on `24A446` passed the socket-only `getpid` call twice on one
-boot, then passed the full overlay call. SpringBoard kept the same process ID,
-the handler entries cleared, and no new panic followed the completed runs.
 Reboot before retrying if `Documents/bulk_session.open` survives a run.
 
 ## KASLR slide recovery
