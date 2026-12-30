@@ -36,6 +36,9 @@ def main() -> None:
     assert (KRW / "krw.m").is_file()
 
     runner = read(APP / "demo_run.m")
+    bridge = read(APP / "bridging_header.h")
+    ui = read(APP / "content_view.swift")
+    app = read(APP / "demo_app.swift")
     targets = read(APP / "demo_target.m")
     lease = read(APP / "bulk_session_lease.m")
     private = read(KRW / "krw_private.m")
@@ -54,7 +57,24 @@ def main() -> None:
     assert "krw_duo_remote_call" in runner
     assert "krw_duo_getpid" in runner
     assert "RCGetPIDSelfTestRun" in runner
-    assert "--rc-getpid-only" in read(APP / "content_view.swift")
+    assert "--rc-getpid-only" in ui
+    for value in (
+        "DemoLogStartObserving",
+        "DemoLogStopObserving",
+        "DemoLogFileURL",
+        "DemoSystemSummary",
+    ):
+        assert value in bridge
+        assert value in runner
+    for value in (
+        "Color.black.ignoresSafeArea()",
+        "design: .monospaced",
+        "ShareLink",
+        'Text("SHARE LOG")',
+        "minHeight: 44",
+    ):
+        assert value in ui
+    assert "NavigationStack" not in app
     assert "krw_deinit" in runner
     assert "bulk_session.open" in lease
     assert "bulk ANE session is unavailable" not in private

@@ -9,28 +9,105 @@
 #import "remotecall.h"
 
 #import <mach-o/loader.h>
+#import <sys/sysctl.h>
 
-static void DemoLog(NSString *line)
+static NSObject *DemoLogLock(void)
 {
-    NSLog(@"[Demo] %@", line);
+    static NSObject *lock;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        lock = [NSObject new];
+    });
+    return lock;
+}
+
+static NSString *DemoLogPath(void)
+{
+    return [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Documents/Demo.log"];
+}
+
+static NSFileHandle *DemoLogHandle(void)
+{
     static NSFileHandle *handle;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSString *path = [NSHomeDirectory()
-            stringByAppendingPathComponent:@"Documents/Demo.log"];
+        NSString *path = DemoLogPath();
         [NSFileManager.defaultManager createFileAtPath:path
                                               contents:nil
                                             attributes:nil];
         handle = [NSFileHandle fileHandleForWritingAtPath:path];
         [handle seekToEndOfFile];
     });
+    return handle;
+}
 
+static void (^gDemoLogHandler)(NSString *line);
+
+static NSString *DemoSystemValue(const char *name)
+{
+    size_t size = 0;
+    if (sysctlbyname(name, NULL, &size, NULL, 0) != 0 || size < 2) {
+        return @"?";
+    }
+    NSMutableData *data = [NSMutableData dataWithLength:size];
+    if (sysctlbyname(name, data.mutableBytes, &size, NULL, 0) != 0) {
+        return @"?";
+    }
+    return [NSString stringWithUTF8String:data.bytes] ?: @"?";
+}
+
+NSString *DemoSystemSummary(void)
+{
+    return [NSString stringWithFormat:@"%@ / %@",
+        DemoSystemValue("hw.machine"), DemoSystemValue("kern.osversion")];
+}
+
+NSString *DemoLogStartObserving(void (^handler)(NSString *line))
+{
+    /* DemoLog owns the persistent file and can receive lines from several
+     * worker queues. The same lock covers the file append, observer install,
+     * and initial byte snapshot. A line therefore appears either in this
+     * returned snapshot or in the handler callback, never in neither place. */
+    @synchronized (DemoLogLock()) {
+        (void)DemoLogHandle();
+        gDemoLogHandler = [handler copy];
+        NSString *contents = [NSString stringWithContentsOfFile:DemoLogPath()
+                                                        encoding:NSUTF8StringEncoding
+                                                           error:nil];
+        return contents ?: @"";
+    }
+}
+
+void DemoLogStopObserving(void)
+{
+    @synchronized (DemoLogLock()) {
+        gDemoLogHandler = nil;
+    }
+}
+
+NSURL *DemoLogFileURL(void)
+{
+    @synchronized (DemoLogLock()) {
+        (void)DemoLogHandle();
+        return [NSURL fileURLWithPath:DemoLogPath()];
+    }
+}
+
+static void DemoLog(NSString *line)
+{
+    NSLog(@"[Demo] %@", line);
     NSData *data = [[line stringByAppendingString:@"\n"]
         dataUsingEncoding:NSUTF8StringEncoding];
-    @try {
-        [handle writeData:data];
-    } @catch (__unused NSException *exception) {
+    void (^handler)(NSString *) = nil;
+    @synchronized (DemoLogLock()) {
+        @try {
+            [DemoLogHandle() writeData:data];
+        } @catch (__unused NSException *exception) {
+        }
+        handler = [gDemoLogHandler copy];
     }
+    if (handler) handler(line);
 }
 
 static void ReportRemoteCallStage(void (^report)(DemoPhase), NSInteger stage)
