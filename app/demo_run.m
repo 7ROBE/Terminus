@@ -17,21 +17,16 @@ static void DemoLog(NSString *line)
 
 static BOOL RunDuo(void)
 {
-    RCDuoWorkerIOPrepareLocalToken();
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        RCDuoWorkerIOServer();
-    });
-
-    RCDuoWorkerIO io = {.fd = -1};
+    RCDuoWorkerIO io = {0};
     NSError *error = nil;
-    BOOL attached = RCDuoWorkerIOConnect(&io, NULL, &error) &&
+    BOOL attached = RCDuoWorkerIOConnect(&io, &error) &&
                     krw_duo_attach_worker_io(&io, &error);
     BOOL passed = attached && krw_duo_remote_call(^(NSString *line) {
         DemoLog(line);
     }, &error);
 
     if (attached) krw_duo_detach_worker_io();
-    if (io.fd >= 0 && !krw_duo_worker_io_quarantined()) {
+    if (io.state && !krw_duo_worker_io_quarantined()) {
         RCDuoWorkerIOQuiesce(&io, NULL);
         RCDuoWorkerIOClose(&io);
     }

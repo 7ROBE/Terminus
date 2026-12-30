@@ -261,7 +261,7 @@ static NSError *RCError(NSInteger code, NSString *message) {
 }
 
 BOOL krw_duo_attach_worker_io(RCDuoWorkerIO *io, NSError **error) {
-    if (!io || io->fd < 0 || !krw_is_ready() ||
+    if (!io || !io->state || !krw_is_ready() ||
         !krw_duo_remotecall_milestone_is_supported()) {
         if (error) *error = RCError(69, @"worker I/O is not connected");
         return NO;
@@ -287,22 +287,13 @@ BOOL krw_duo_worker_io_quarantined(void) {
 
 static BOOL RCRead(uint64_t address, void *value, size_t size,
                    NSError **error, NSString *label) {
-    if (gRCDuoWorkerIO && gRCDuoWorkerIO->fd >= 0) {
-        NSError *workerError = nil;
-        if (RCDuoWorkerIORead(gRCDuoWorkerIO, address, value, size,
-                              &workerError)) return YES;
-        if (error) *error = RCError(71, [NSString stringWithFormat:
-            @"%@ worker read at 0x%016llx failed: %@", label, address,
-            workerError.localizedDescription ?: @"unknown"]);
-        return NO;
-    }
-    int status = krw_kreadbuf(address, value, size);
-    if (status == KRWStatusOK) return YES;
-    if (error) {
-        *error = RCError(status, [NSString stringWithFormat:
-            @"%@ read at 0x%016llx failed: %@", label, address,
-            krw_last_error().length ? krw_last_error() : @"unknown error"]);
-    }
+    NSError *workerError = nil;
+    if (gRCDuoWorkerIO &&
+        RCDuoWorkerIORead(gRCDuoWorkerIO, address, value, size,
+                          &workerError)) return YES;
+    if (error) *error = RCError(71, [NSString stringWithFormat:
+        @"%@ worker read at 0x%016llx failed: %@", label, address,
+        workerError.localizedDescription ?: @"worker unavailable"]);
     return NO;
 }
 
@@ -316,115 +307,21 @@ static BOOL RCRead32(uint64_t address, uint32_t *value,
     return RCRead(address, value, sizeof(*value), error, label);
 }
 
-static BOOL RCReadSessionBegin(NSError **error, NSString *label) {
-    // A 42-bit RemoteCall stays on the verified socket after initialization.
-    // Opening the bulk session would reactivate ANE and can replace an MTE
-    // allocation tag before the kernel next dereferences that object.
-    if (krw_uses_socket_carrier()) return YES;
-    if (gRCDuoWorkerIO && gRCDuoWorkerIO->fd >= 0) {
-        NSError *workerError = nil;
-        if (RCDuoWorkerIOReadSessionBegin(gRCDuoWorkerIO,
-                                          &workerError)) return YES;
-        if (error) *error = RCError(71, [NSString stringWithFormat:
-            @"%@ worker read-session begin failed: %@", label,
-            workerError.localizedDescription ?: @"unknown"]);
-        return NO;
-    }
-    int status = krw_kread_bulk_session_begin();
-    if (status == KRWStatusOK) return YES;
-    if (error) *error = RCError(status, [NSString stringWithFormat:
-        @"%@ read-session begin failed: %@", label,
-        krw_last_error().length ? krw_last_error() : @"unknown error"]);
-    return NO;
-}
-
-static BOOL RCReadSessionEnd(NSError **error, NSString *label) {
-    if (krw_uses_socket_carrier()) return YES;
-    if (gRCDuoWorkerIO && gRCDuoWorkerIO->fd >= 0) {
-        NSError *workerError = nil;
-        if (RCDuoWorkerIOReadSessionEnd(gRCDuoWorkerIO,
-                                        &workerError)) return YES;
-        if (error) *error = RCError(71, [NSString stringWithFormat:
-            @"%@ worker read-session end failed: %@", label,
-            workerError.localizedDescription ?: @"unknown"]);
-        return NO;
-    }
-    int status = krw_kread_bulk_session_end();
-    if (status == KRWStatusOK) return YES;
-    if (error) *error = RCError(status, [NSString stringWithFormat:
-        @"%@ read-session end failed: %@", label,
-        krw_last_error().length ? krw_last_error() : @"unknown error"]);
-    return NO;
-}
-
 static BOOL RCWrite64(uint64_t address, uint64_t value,
                       NSError **error, NSString *label) {
-    if (gRCDuoWorkerIO && gRCDuoWorkerIO->fd >= 0) {
-        NSError *workerError = nil;
-        if (RCDuoWorkerIOWrite64(gRCDuoWorkerIO, address, value,
-                                 &workerError)) return YES;
-        if (error) *error = RCError(72, [NSString stringWithFormat:
-            @"%@ worker write at 0x%016llx failed: %@", label, address,
-            workerError.localizedDescription ?: @"unknown"]);
-        return NO;
-    }
-    // The null-port helper consumes its socket worker before this final
-    // restore. The main KRW context still owns the same socket carrier. Use
-    // its exact 8-byte store directly instead of first asking for an ANE bulk
-    // session that a 42-bit MTE run intentionally never opened.
-    int status = krw_uses_socket_carrier() ?
-        krw_kwrite64_exact(address, value) :
-        krw_kwrite64_observed(address, value);
-    if (status == KRWStatusNotReady && !krw_uses_socket_carrier())
-        status = krw_kwrite64_exact(address, value);
-    if (status == KRWStatusOK) return YES;
-    if (error) {
-        *error = RCError(status, [NSString stringWithFormat:
-            @"%@ write at 0x%016llx failed: %@", label, address,
-            krw_last_error().length ? krw_last_error() : @"unknown error"]);
-    }
+    NSError *workerError = nil;
+    if (gRCDuoWorkerIO &&
+        RCDuoWorkerIOWrite64(gRCDuoWorkerIO, address, value,
+                             &workerError)) return YES;
+    if (error) *error = RCError(72, [NSString stringWithFormat:
+        @"%@ worker write at 0x%016llx failed: %@", label, address,
+        workerError.localizedDescription ?: @"worker unavailable"]);
     return NO;
 }
 
 static BOOL RCWriteMonotonicMax64(uint64_t address, uint64_t value,
                                   NSError **error, NSString *label) {
-    // The socket writes the complete caller-supplied word. All Duo call sites
-    // compute that word from a live snapshot, so no unsigned-max ANE load is
-    // needed after the socket becomes active.
-    if (krw_uses_socket_carrier()) {
-        if (gRCDuoWorkerIO && gRCDuoWorkerIO->fd >= 0) {
-            NSError *workerError = nil;
-            if (RCDuoWorkerIOWrite64(gRCDuoWorkerIO, address, value,
-                                     &workerError)) return YES;
-            if (error) *error = RCError(73, [NSString stringWithFormat:
-                @"%@ worker exact write at 0x%016llx failed: %@", label,
-                address, workerError.localizedDescription ?: @"unknown"]);
-            return NO;
-        }
-        int exact = krw_kwrite64_exact(address, value);
-        if (exact == KRWStatusOK) return YES;
-        if (error) *error = RCError(exact, [NSString stringWithFormat:
-            @"%@ exact write at 0x%016llx failed: %@", label, address,
-            krw_last_error().length ? krw_last_error() : @"unknown error"]);
-        return NO;
-    }
-    if (gRCDuoWorkerIO && gRCDuoWorkerIO->fd >= 0) {
-        NSError *workerError = nil;
-        if (RCDuoWorkerIOMax64(gRCDuoWorkerIO, address, value,
-                               &workerError)) return YES;
-        if (error) *error = RCError(73, [NSString stringWithFormat:
-            @"%@ worker max write at 0x%016llx failed: %@", label, address,
-            workerError.localizedDescription ?: @"unknown"]);
-        return NO;
-    }
-    int status = krw_kmax64(address, value);
-    if (status == KRWStatusOK) return YES;
-    if (error) {
-        *error = RCError(status, [NSString stringWithFormat:
-            @"%@ write at 0x%016llx failed: %@", label, address,
-            krw_last_error().length ? krw_last_error() : @"unknown error"]);
-    }
-    return NO;
+    return RCWrite64(address, value, error, label);
 }
 
 static BOOL RCQuiesceTransport(uint32_t timeoutMs, krw_log_block_t logger,
@@ -433,21 +330,16 @@ static BOOL RCQuiesceTransport(uint32_t timeoutMs, krw_log_block_t logger,
           @"RC DUO IO phase=transport-quiesce state=begin label=%@ timeout_ms=%u",
           phase, timeoutMs);
     NSError *workerError = nil;
-    int status = gRCDuoWorkerIO && gRCDuoWorkerIO->fd >= 0 ?
-        (RCDuoWorkerIOQuiesce(gRCDuoWorkerIO, &workerError) ?
-            KRWStatusOK : KRWStatusPrimitiveFailed) :
-        krw_transport_quiesce(timeoutMs);
-    if (status != KRWStatusOK) {
+    if (!gRCDuoWorkerIO ||
+        !RCDuoWorkerIOQuiesce(gRCDuoWorkerIO, &workerError)) {
         if (error) {
-            *error = RCError(status, [NSString stringWithFormat:
+            *error = RCError(74, [NSString stringWithFormat:
                 @"transport quiesce %@ failed: %@", phase,
-                workerError.localizedDescription ?:
-                    (krw_last_error().length ? krw_last_error() :
-                        @"unknown error")]);
+                workerError.localizedDescription ?: @"worker unavailable"]);
         }
         RCLog(logger,
               @"RC DUO IO phase=transport-quiesce state=failed label=%@ error=%@",
-              phase, krw_last_error().length ? krw_last_error() : @"unknown");
+              phase, workerError.localizedDescription ?: @"unknown");
         return NO;
     }
     RCLog(logger,
@@ -753,16 +645,8 @@ static BOOL RCSetThreadState(mach_port_t machThread, uint64_t kernelThread,
                              RCDuoThreadState *state, NSError **error) {
     const KRWDuoRemoteCallOffsets *o = &kKRWDuoRemoteCallOffsetsCurrent;
     uint64_t options = 0;
-    if (!RCReadSessionBegin(error, @"helper options")) return NO;
-    BOOL optionsRead = RCRead64(kernelThread + o->thread_options, &options,
-                                error, @"helper thread options");
-    NSError *sessionError = nil;
-    BOOL sessionEnded = RCReadSessionEnd(&sessionError, @"helper options");
-    if (!optionsRead) return NO;
-    if (!sessionEnded) {
-        if (error) *error = sessionError;
-        return NO;
-    }
+    if (!RCRead64(kernelThread + o->thread_options, &options,
+                  error, @"helper thread options")) return NO;
     uint64_t marked = options | RCThreadInMachException;
     if (!RCWrite64(kernelThread + o->thread_options, marked, error,
                    @"helper TH_IN_MACH_EXCEPTION")) return NO;
@@ -900,7 +784,6 @@ static BOOL RCSetExceptionPortWithTRODance(
     BOOL helperResumed = NO;
     BOOL wakeThreadReleased = NO;
     BOOL dummyLocked = NO;
-    BOOL readSessionOpen = NO;
     BOOL success = NO;
 
     if (actionsMayBeInstalled) *actionsMayBeInstalled = NO;
@@ -925,15 +808,11 @@ static BOOL RCSetExceptionPortWithTRODance(
         goto cleanup;
     }
     helperMach = pthread_mach_thread_np(helperPthread);
-    if (!MACH_PORT_VALID(helperMach) ||
-        !RCReadSessionBegin(error, @"TRO helper resolution")) {
+    if (!MACH_PORT_VALID(helperMach)) {
         goto cleanup;
     }
-    readSessionOpen = YES;
     if (!RCResolvePortKobject(selfTask, helperMach, &helperThread, error))
         goto cleanup;
-    if (!RCReadSessionEnd(error, @"TRO helper resolution")) goto cleanup;
-    readSessionOpen = NO;
     uint64_t dummyMutex = 0;
 
     RCDuoThreadState state = {0};
@@ -993,13 +872,11 @@ static BOOL RCSetExceptionPortWithTRODance(
                                     memory_order_acquire);
     if (!MACH_PORT_VALID(wakeMach) ||
         atomic_load_explicit(&wakeContext->phase, memory_order_acquire) !=
-            RCDuoMutexWakeReady ||
-        !RCReadSessionBegin(error, @"TRO wake resolution")) {
+            RCDuoMutexWakeReady) {
         if (error && !*error) *error = RCError(49,
             @"dedicated mutex wake thread did not become ready");
         goto cleanup;
     }
-    readSessionOpen = YES;
     if (!RCResolvePortKobject(selfTask, wakeMach, &wakeThread, error) ||
         !RCRead32(wakeThread + o->thread_ctid, &ownerCtid, error,
                   @"dedicated mutex-wake owner ctid") ||
@@ -1009,8 +886,6 @@ static BOOL RCSetExceptionPortWithTRODance(
             @"dedicated mutex wake thread did not become ready");
         goto cleanup;
     }
-    if (!RCReadSessionEnd(error, @"TRO wake resolution")) goto cleanup;
-    readSessionOpen = NO;
     if (ownerCtid == 0 || ownerCtid >= UINT32_C(0x40000000)) {
         if (error) *error = RCError(49, [NSString stringWithFormat:
             @"wake owner CTID 0x%x does not satisfy max-store ordering",
@@ -1226,14 +1101,6 @@ static BOOL RCSetExceptionPortWithTRODance(
         troSlot, kernelSP, (uint64_t)masks, exceptionPort);
 
 cleanup:
-    if (readSessionOpen) {
-        NSError *sessionError = nil;
-        if (!RCReadSessionEnd(&sessionError, @"TRO setup cleanup")) {
-            success = NO;
-            if (error && !*error) *error = sessionError;
-        }
-        readSessionOpen = NO;
-    }
     if (dummyLocked) {
         NSError *unlockError = nil;
         uint64_t mutexAddress =
@@ -1947,8 +1814,8 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger,
     // The controller and worker must use the same boot addresses. Require the
     // authenticated live worker here so each read, write, and quiesce in this
     // call reaches the worker session selected during its initialization.
-    if (!gRCDuoWorkerIO || gRCDuoWorkerIO->fd < 0 ||
-        gRCDuoWorkerIO->pendingScriptSequence ||
+    if (!gRCDuoWorkerIO || !gRCDuoWorkerIO->state ||
+        gRCDuoWorkerIO->pendingScript ||
         gRCDuoWorkerIO->slide != info.kernelSlide ||
         gRCDuoWorkerIO->base != info.kernelBase) {
         if (error) *error = RCError(68,
@@ -1985,7 +1852,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger,
     BOOL dummyMutexSafe = YES;
     BOOL guardPatched = NO, guardFieldsPatched = NO;
     BOOL injectionPatched = NO;
-    BOOL readSessionOpen = NO, postWakeRestored = NO;
+    BOOL postWakeRestored = NO;
     BOOL firstExceptionReceived = NO, firstExceptionReplied = NO;
     BOOL returnExceptionReceived = NO, returnExceptionReplied = NO;
     BOOL targetParked = NO;
@@ -1999,9 +1866,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger,
 
     RCLog(logger, @"RC DUO BEGIN slide=0x%016llx", info.kernelSlide);
     pid_t springBoardPID = -1;
-    if (!RCReadSessionBegin(&operationError,
-                            @"remote-call discovery")) goto cleanup;
-    readSessionOpen = YES;
     if (!RCResolveProcByPID(getpid(), info.kernelSlide, &selfProc,
                             &operationError)) goto cleanup;
     if (!RCResolveProcByName("SpringBoard", info.kernelSlide,
@@ -2288,10 +2152,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger,
     RCLog(logger,
         @"RC DUO INJECT fields_ready=1 info=0x%016llx code=0x%016llx",
         armedMachInfo, armedCode);
-
-    if (!RCReadSessionEnd(&operationError,
-                          @"remote-call discovery")) goto cleanup;
-    readSessionOpen = NO;
 
     // In particular, drain the model that read targetTro+exc_actions before
     // thread_set_exception_ports can retire that threads_ro allocation.
@@ -2634,16 +2494,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger,
     success = YES;
 
 cleanup:
-    if (readSessionOpen) {
-        NSError *sessionError = nil;
-        if (RCReadSessionEnd(&sessionError,
-                             @"remote-call cleanup")) {
-            readSessionOpen = NO;
-        } else if (!operationError) {
-            operationError = sessionError;
-        }
-    }
-    if (gRCDuoWorkerIO && gRCDuoWorkerIO->postWakeScriptSequence &&
+    if (gRCDuoWorkerIO && gRCDuoWorkerIO->postWakeScript &&
         !postWakeRestored) {
         NSError *restoreError = nil;
         if (RCDuoWorkerIOTRORestore(gRCDuoWorkerIO, &restoreError)) {

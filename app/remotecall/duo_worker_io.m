@@ -3,636 +3,345 @@
 #import "layout.h"
 #import "krw_private.h"
 
-#import <arpa/inet.h>
-#import <errno.h>
 #import <limits.h>
 #import <mach/arm/thread_status.h>
 #import <mach/exception_types.h>
-#import <netinet/in.h>
+#import <pthread.h>
 #import <stddef.h>
 #import <string.h>
-#import <sys/select.h>
-#import <sys/socket.h>
 #import <time.h>
 #import <unistd.h>
 
 static NSString *const RCDuoWorkerIOErrorDomain =
     @"com.0xjohnny.krw.duo-worker-io";
-static const uint16_t kDuoWorkerIOPort = 47193;
-static const uint64_t kDuoWorkerIOMagic = UINT64_C(0x44554f57494f3031);
-static const uint64_t kDuoWorkerTROResultMagic =
-    UINT64_C(0x44554f54524f5231);
-static const uint64_t kDuoWorkerTROCommandMagic =
-    UINT64_C(0x44554f54524f4331);
-
-enum {
-    RCDuoWorkerCommandTrigger = 1,
-    RCDuoWorkerCommandRestore = 2,
-    RCDuoWorkerCommandStart = 3,
-};
-
-typedef NS_ENUM(uint32_t, RCDuoWorkerOp) {
-    RCDuoWorkerOpRead = 1,
-    RCDuoWorkerOpWrite64 = 2,
-    RCDuoWorkerOpMax64 = 3,
-    RCDuoWorkerOpQuiesce = 4,
-    RCDuoWorkerOpClose = 5,
-    RCDuoWorkerOpTROScript = 6,
-    RCDuoWorkerOpReadSessionBegin = 8,
-    RCDuoWorkerOpReadSessionEnd = 9,
-};
-
 static const uint64_t kDuoWorkerTagMask = UINT64_C(0x0f00000000000000);
 
 _Static_assert(sizeof(RCDuoTROPostWakePlan) == 64,
-               "TRO post-wake plan wire layout changed");
-_Static_assert(sizeof(RCDuoTROPlan) == 128, "TRO plan wire layout changed");
-_Static_assert(sizeof(RCDuoTROResult) == 48, "TRO result wire layout changed");
+               "unexpected TRO post-wake plan size");
+_Static_assert(sizeof(RCDuoTROPlan) == 128, "unexpected TRO plan size");
+_Static_assert(sizeof(RCDuoTROResult) == 48, "unexpected TRO result size");
 
-typedef struct {
-    uint64_t magic;
-    uint8_t token[16];
-    uint64_t slide;
-    uint64_t base;
-} RCDuoWorkerHello;
+typedef NS_ENUM(uint32_t, RCIOPhase) {
+    RCIOPhaseIdle,
+    RCIOPhaseOwnerReady,
+    RCIOPhaseInitialReady,
+    RCIOPhaseTriggerReady,
+    RCIOPhaseRestoreReady,
+};
 
-typedef struct {
-    uint64_t magic;
-    uint64_t slide;
-    uint64_t base;
-    uint32_t status;
-    uint32_t reserved;
-} RCDuoWorkerHelloReply;
+typedef NS_ENUM(uint32_t, RCIOCommand) {
+    RCIOCommandNone,
+    RCIOCommandStart,
+    RCIOCommandTrigger,
+    RCIOCommandRestore,
+};
 
+/* One in-process worker session. The controller owns this allocation from
+ * Connect through Close. The autonomous thread owns plan execution. lock
+ * protects every phase, command, status, and result for that complete
+ * lifetime. All timeout values below are milliseconds. */
 typedef struct {
-    uint64_t magic;
-    uint64_t address;
-    uint64_t value;
-    uint32_t sequence;
-    uint32_t operation;
-    uint32_t length;
-    uint32_t reserved;
-} RCDuoWorkerRequest;
-
-typedef struct {
-    uint64_t magic;
-    uint32_t sequence;
-    int32_t status;
-    uint32_t length;
-    uint32_t reserved;
-    uint8_t data[64];
-} RCDuoWorkerReply;
-
-typedef struct {
-    uint64_t magic;
-    uint32_t sequence;
-    int32_t status;
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    pthread_t thread;
+    BOOL threadCreated;
+    BOOL workerDone;
+    RCIOPhase phase;
+    RCIOCommand command;
+    int status;
+    RCDuoTROPlan plan;
     RCDuoTROResult result;
-} RCDuoWorkerTROResultFrame;
+} RCIOState;
 
-typedef struct {
-    uint64_t magic;
-    uint32_t sequence;
-    uint32_t command;
-} RCDuoWorkerTROCommandFrame;
+static void *RCIOWorkerTROScript(void *rawState);
 
-_Static_assert(sizeof(RCDuoWorkerTROResultFrame) == 64,
-               "TRO result frame wire layout changed");
-_Static_assert(sizeof(RCDuoWorkerTROCommandFrame) == 16,
-               "TRO command frame wire layout changed");
-
-static NSError *RCIOError(NSInteger code, NSString *message) {
+static NSError *RCIOError(NSInteger code, NSString *message)
+{
     return [NSError errorWithDomain:RCDuoWorkerIOErrorDomain code:code
-                          userInfo:@{NSLocalizedDescriptionKey: message}];
+        userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
-static uint8_t gRCDuoLocalToken[16];
-static BOOL gRCDuoLocalTokenEnabled;
-
-void RCDuoWorkerIOPrepareLocalToken(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        arc4random_buf(gRCDuoLocalToken, sizeof(gRCDuoLocalToken));
-    });
-    gRCDuoLocalTokenEnabled = YES;
-}
-
-static BOOL RCIOParseToken(uint8_t token[16]) {
-    NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
-    NSUInteger index = [args indexOfObject:@"--rc-token"];
-    if (index == NSNotFound || index + 1 >= args.count) {
-        if (!gRCDuoLocalTokenEnabled) return NO;
-        memcpy(token, gRCDuoLocalToken, sizeof(gRCDuoLocalToken));
-        return YES;
+static struct timespec RCIODeadline(uint32_t timeoutMs)
+{
+    struct timespec deadline = {0};
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += timeoutMs / 1000;
+    deadline.tv_nsec += (long)(timeoutMs % 1000) * 1000000L;
+    if (deadline.tv_nsec >= 1000000000L) {
+        deadline.tv_sec++;
+        deadline.tv_nsec -= 1000000000L;
     }
-    const char *hex = args[index + 1].UTF8String;
-    if (!hex || strlen(hex) != 32) return NO;
-    for (unsigned i = 0; i < 16; ++i) {
-        unsigned value = 0;
-        for (unsigned j = 0; j < 2; ++j) {
-            char c = hex[2 * i + j];
-            unsigned nibble = c >= '0' && c <= '9' ? (unsigned)(c - '0') :
-                c >= 'a' && c <= 'f' ? (unsigned)(c - 'a' + 10) :
-                c >= 'A' && c <= 'F' ? (unsigned)(c - 'A' + 10) : 16;
-            if (nibble > 15) return NO;
-            value = (value << 4) | nibble;
-        }
-        token[i] = (uint8_t)value;
-    }
-    return YES;
+    return deadline;
 }
 
-static BOOL RCIOTransfer(int fd, void *buffer, size_t size, BOOL writing) {
-    uint8_t *bytes = buffer;
-    size_t done = 0;
-    while (done < size) {
-        ssize_t count = writing ?
-            send(fd, bytes + done, size - done, 0) :
-            recv(fd, bytes + done, size - done, 0);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) return NO;
-        done += (size_t)count;
+static BOOL RCIOWaitForPhase(
+    RCIOState *state, RCIOPhase phase, uint32_t timeoutMs)
+{
+    struct timespec deadline = RCIODeadline(timeoutMs);
+    pthread_mutex_lock(&state->lock);
+    while (state->phase < phase && !state->workerDone) {
+        if (pthread_cond_timedwait(
+                &state->changed, &state->lock, &deadline) != 0) break;
     }
-    return YES;
+    BOOL ready = state->phase >= phase;
+    pthread_mutex_unlock(&state->lock);
+    return ready;
 }
 
-static uint64_t RCIOMonotonicMilliseconds(void) {
-    struct timespec now = {0};
-    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
-    return (uint64_t)now.tv_sec * UINT64_C(1000) +
-        (uint64_t)now.tv_nsec / UINT64_C(1000000);
+static RCIOCommand RCIOWaitForCommand(RCIOState *state, uint32_t timeoutMs)
+{
+    struct timespec deadline = RCIODeadline(timeoutMs);
+    pthread_mutex_lock(&state->lock);
+    while (state->command == RCIOCommandNone && !state->workerDone) {
+        if (pthread_cond_timedwait(
+                &state->changed, &state->lock, &deadline) != 0) break;
+    }
+    RCIOCommand command = state->command;
+    state->command = RCIOCommandNone;
+    pthread_mutex_unlock(&state->lock);
+    return command;
 }
 
-static BOOL RCIOTransferTimedNonblocking(int fd, void *buffer, size_t size,
-                                         BOOL writing, unsigned timeoutMs) {
-    uint8_t *bytes = buffer;
-    size_t done = 0;
-    uint64_t started = RCIOMonotonicMilliseconds();
-    while (done < size) {
-        ssize_t count = writing ?
-            send(fd, bytes + done, size - done, MSG_DONTWAIT) :
-            recv(fd, bytes + done, size - done, MSG_DONTWAIT);
-        if (count > 0) {
-            done += (size_t)count;
-            continue;
-        }
-        if (count == 0) return NO;
-        if (errno == EINTR) continue;
-        if (errno != EAGAIN && errno != EWOULDBLOCK) return NO;
-        uint64_t now = RCIOMonotonicMilliseconds();
-        if (!started || !now || now - started >= timeoutMs) return NO;
-        usleep(10000);
+static BOOL RCIOSendCommand(
+    RCIOState *state, RCIOPhase phase, RCIOCommand command)
+{
+    pthread_mutex_lock(&state->lock);
+    BOOL accepted = state->phase == phase && !state->workerDone &&
+        state->command == RCIOCommandNone;
+    if (accepted) {
+        state->command = command;
+        pthread_cond_broadcast(&state->changed);
     }
-    return YES;
+    pthread_mutex_unlock(&state->lock);
+    return accepted;
 }
 
-static void RCIOSetSocketOptions(int fd) {
-    struct timeval timeout = {.tv_sec = 300};
-    int noSigpipe = 1;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe,
-               sizeof(noSigpipe));
+static void RCIOPublish(RCIOState *state, RCIOPhase phase, int status,
+                        const RCDuoTROResult *result)
+{
+    pthread_mutex_lock(&state->lock);
+    state->phase = phase;
+    state->status = status;
+    if (result) state->result = *result;
+    pthread_cond_broadcast(&state->changed);
+    pthread_mutex_unlock(&state->lock);
 }
 
-static struct sockaddr_in RCIOAddress(void) {
-    struct sockaddr_in address = {0};
-    address.sin_len = sizeof(address);
-    address.sin_family = AF_INET;
-    address.sin_port = htons(kDuoWorkerIOPort);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    return address;
+static void RCIOMarkDone(RCIOState *state)
+{
+    pthread_mutex_lock(&state->lock);
+    state->workerDone = YES;
+    pthread_cond_broadcast(&state->changed);
+    pthread_mutex_unlock(&state->lock);
 }
 
-static BOOL RCIOExchange(RCDuoWorkerIO *io, RCDuoWorkerOp operation,
-                          uint64_t address, uint64_t value,
-                          void *output, size_t length,
-                          int32_t *remoteStatus, NSError **error) {
-    if (!io || io->fd < 0 || io->sequence == UINT32_MAX ||
-        io->pendingScriptSequence != 0) {
-        if (error) *error = RCIOError(1, @"worker I/O is disconnected");
-        return NO;
-    }
-    if (operation == RCDuoWorkerOpRead && (!output || !length ||
-        length > sizeof(((RCDuoWorkerReply *)0)->data))) {
-        if (error) *error = RCIOError(2, @"invalid worker read length");
-        return NO;
-    }
-    RCDuoWorkerRequest request = {
-        .magic = kDuoWorkerIOMagic,
-        .address = address,
-        .value = value,
-        .sequence = ++io->sequence,
-        .operation = operation,
-        .length = (uint32_t)length,
-    };
-    RCDuoWorkerReply reply = {0};
-    BOOL exchanged =
-        RCIOTransfer(io->fd, &request, sizeof(request), YES) &&
-        RCIOTransfer(io->fd, &reply, sizeof(reply), NO);
-    uint32_t expectedReplyLength =
-        operation == RCDuoWorkerOpRead && reply.status == KRWStatusOK ?
-            (uint32_t)length : 0;
-    BOOL valid = exchanged && reply.magic == kDuoWorkerIOMagic &&
-        reply.sequence == request.sequence &&
-        reply.length == expectedReplyLength;
-    if (remoteStatus)
-        *remoteStatus = valid ? reply.status : KRWStatusInvalidArgument;
-    if (!valid || reply.status != KRWStatusOK) {
-        if (error) *error = RCIOError(
-            valid ? reply.status : 3,
-            [NSString stringWithFormat:
-                @"worker op=%u seq=%u address=0x%016llx exchange=%d status=%d errno=%d",
-                operation, request.sequence, address, exchanged,
-                reply.status, errno]);
-        return NO;
-    }
-    if (operation == RCDuoWorkerOpRead)
-        memcpy(output, reply.data, length);
-    return YES;
+static void RCIOSnapshot(
+    RCIOState *state, int *status, RCDuoTROResult *result, BOOL *done)
+{
+    pthread_mutex_lock(&state->lock);
+    if (status) *status = state->status;
+    if (result) *result = state->result;
+    if (done) *done = state->workerDone;
+    pthread_mutex_unlock(&state->lock);
 }
 
-static BOOL RCIOExchangeRetried(RCDuoWorkerIO *io,
-                                RCDuoWorkerOp operation,
-                                uint64_t address, uint64_t value,
-                                void *output, size_t length,
-                                NSError **error) {
-    NSError *attemptError = nil;
-    for (unsigned attempt = 1; attempt <= 3; ++attempt) {
-        int32_t remoteStatus = KRWStatusInvalidArgument;
-        attemptError = nil;
-        if (RCIOExchange(io, operation, address, value,
-                         output, length, &remoteStatus,
-                         &attemptError)) return YES;
-        if (remoteStatus != KRWStatusPrimitiveFailed || attempt == 3)
-            break;
-        fprintf(stderr,
-            "RC DUO WORKER_IO transient_retry op=%u address=0x%016llx attempt=%u remote_status=%d error_code=%ld error=%s\n",
-            operation, address, attempt, remoteStatus,
-            (long)attemptError.code,
-            attemptError.localizedDescription.UTF8String ?: "unknown");
-        NSError *drainError = nil;
-        if (!RCIOExchange(io, RCDuoWorkerOpQuiesce, 0, 0,
-                          NULL, 0, NULL, &drainError)) {
-            attemptError = drainError;
-            break;
-        }
-        usleep(100000);
-    }
-    if (error) *error = attemptError;
+static BOOL RCIOStatus(int status, NSError **error, NSString *operation)
+{
+    if (status == KRWStatusOK) return YES;
+    if (error) *error = RCIOError(status, [NSString stringWithFormat:
+        @"%@ failed: %@", operation,
+        krw_last_error().length ? krw_last_error() : @"unknown error"]);
     return NO;
 }
 
-BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO *io,
-                          const _Atomic BOOL *expired,
-                          NSError **error) {
-    if (!io || !krw_duo_remotecall_milestone_is_supported() ||
+BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO *io, NSError **error)
+{
+    if (!io || io->state || !krw_duo_remotecall_milestone_is_supported() ||
         !krw_is_ready()) {
         if (error) *error = RCIOError(4, @"Duo KRW layout is not ready");
         return NO;
     }
-    uint8_t token[16] = {0};
-    if (!RCIOParseToken(token)) {
-        if (error) *error = RCIOError(5, @"missing 128-bit worker token");
+    RCIOState *state = calloc(1, sizeof(*state));
+    if (!state || pthread_mutex_init(&state->lock, NULL) != 0 ||
+        pthread_cond_init(&state->changed, NULL) != 0) {
+        free(state);
+        if (error) *error = RCIOError(5, @"worker state allocation failed");
         return NO;
     }
+    state->status = KRWStatusInvalidArgument;
     KRWInfo info = krw_info();
     *io = (RCDuoWorkerIO){
-        .fd = -1,
+        .state = state,
         .slide = info.kernelSlide,
         .base = info.kernelBase,
     };
-    fprintf(stderr,
-        "RC DUO WORKER_IO handoff_mode=socket-frame nonblocking=1\n");
-    struct sockaddr_in address = RCIOAddress();
-    // A cold KASLR scan can outlast two minutes. The controller
-    // remains under its continued-processing task while this waits, and the
-    // expiry flag still stops the loop promptly.
-    for (unsigned attempt = 1; attempt <= 300 &&
-         (!expired || !atomic_load(expired)); ++attempt) {
-        int fd = socket(AF_INET, SOCK_STREAM, 0);
-        if (fd < 0) break;
-        RCIOSetSocketOptions(fd);
-        if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
-            RCDuoWorkerHello hello = {
-                .magic = kDuoWorkerIOMagic,
-                .slide = info.kernelSlide,
-                .base = info.kernelBase,
-            };
-            memcpy(hello.token, token, sizeof(token));
-            RCDuoWorkerHelloReply reply = {0};
-            BOOL exchanged =
-                RCIOTransfer(fd, &hello, sizeof(hello), YES) &&
-                RCIOTransfer(fd, &reply, sizeof(reply), NO);
-            if (exchanged && reply.magic == kDuoWorkerIOMagic &&
-                reply.status == 0 && reply.slide == info.kernelSlide &&
-                reply.base == info.kernelBase) {
-                io->fd = fd;
-                fprintf(stderr,
-                    "RC DUO WORKER_IO connected=1 attempt=%u slide=0x%016llx\n",
-                    attempt, info.kernelSlide);
-                return YES;
-            }
-            close(fd);
-            if (error) *error = RCIOError(6,
-                @"worker handshake failed or boot slide mismatched");
-            return NO;
-        }
-        close(fd);
-        sleep(1);
-    }
-    if (error) *error = RCIOError(7, @"foreground worker did not connect");
-    return NO;
+    return YES;
 }
 
 BOOL RCDuoWorkerIORead(RCDuoWorkerIO *io, uint64_t address,
-                       void *output, size_t size, NSError **error) {
-    uint8_t *bytes = output;
-    size_t done = 0;
-    while (done < size) {
-        size_t remaining = size - done;
-        size_t chunk = MIN(remaining,
-            sizeof(((RCDuoWorkerReply *)0)->data));
-        if (!RCIOExchangeRetried(
-                io, RCDuoWorkerOpRead, address + done, 0,
-                bytes + done, chunk, error)) return NO;
-        done += chunk;
-    }
-    return size != 0;
-}
-
-BOOL RCDuoWorkerIOReadSessionBegin(RCDuoWorkerIO *io, NSError **error) {
-    if (!io || io->fd < 0 || io->readSessionActive ||
-        io->pendingScriptSequence) {
-        if (error) *error = RCIOError(19,
-            @"invalid worker read-session begin");
+                       void *output, size_t size, NSError **error)
+{
+    if (!io || !io->state || !output || !size) {
+        if (error) *error = RCIOError(1, @"invalid worker read");
         return NO;
     }
-    BOOL began = RCIOExchangeRetried(
-        io, RCDuoWorkerOpReadSessionBegin, 0, 0, NULL, 0, error);
-    if (began) io->readSessionActive = 1;
-    return began;
-}
-
-BOOL RCDuoWorkerIOReadSessionEnd(RCDuoWorkerIO *io, NSError **error) {
-    if (!io || io->fd < 0 || !io->readSessionActive ||
-        io->pendingScriptSequence) {
-        if (error) *error = RCIOError(20,
-            @"invalid worker read-session end");
-        return NO;
-    }
-    BOOL ended = RCIOExchange(
-        io, RCDuoWorkerOpReadSessionEnd, 0, 0, NULL, 0, NULL, error);
-    if (ended) io->readSessionActive = 0;
-    return ended;
+    return RCIOStatus(krw_kreadbuf(address, output, size),
+                      error, @"worker read");
 }
 
 BOOL RCDuoWorkerIOWrite64(RCDuoWorkerIO *io, uint64_t address,
-                          uint64_t value, NSError **error) {
-    if (address & 7) {
-        if (error) *error = RCIOError(8, @"unaligned worker exact write");
+                          uint64_t value, NSError **error)
+{
+    if (!io || !io->state || (address & 7)) {
+        if (error) *error = RCIOError(1, @"invalid worker exact write");
         return NO;
     }
-    return RCIOExchangeRetried(
-        io, RCDuoWorkerOpWrite64, address, value, NULL, 0, error);
+    return RCIOStatus(krw_kwrite64_exact(address, value),
+                      error, @"worker exact write");
 }
 
-BOOL RCDuoWorkerIOMax64(RCDuoWorkerIO *io, uint64_t address,
-                        uint64_t value, NSError **error) {
-    if (address & 7) {
-        if (error) *error = RCIOError(9, @"unaligned worker max write");
+BOOL RCDuoWorkerIOQuiesce(RCDuoWorkerIO *io, NSError **error)
+{
+    if (!io || !io->state) {
+        if (error) *error = RCIOError(1, @"worker is disconnected");
         return NO;
     }
-    return RCIOExchangeRetried(
-        io, RCDuoWorkerOpMax64, address, value, NULL, 0, error);
-}
-
-BOOL RCDuoWorkerIOQuiesce(RCDuoWorkerIO *io, NSError **error) {
-    if (io && io->fd < 0 && io->terminalScriptQuiesced) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO quiesce=PASS source=terminal-script-state\n");
-        return YES;
-    }
-    return RCIOExchange(io, RCDuoWorkerOpQuiesce, 0, 0,
-                        NULL, 0, NULL, error);
+    if (io->terminalScriptQuiesced) return YES;
+    return RCIOStatus(krw_transport_quiesce(180000),
+                      error, @"worker quiesce");
 }
 
 BOOL RCDuoWorkerIOTROBegin(RCDuoWorkerIO *io,
-                            const RCDuoTROPlan *plan, NSError **error) {
-    if (!io || io->fd < 0 || io->sequence == UINT32_MAX ||
-        io->pendingScriptSequence || !plan || plan->reserved) {
-        if (error) *error = RCIOError(10, @"invalid TRO script session");
+                           const RCDuoTROPlan *plan, NSError **error)
+{
+    RCIOState *state = io ? io->state : NULL;
+    if (!state || io->pendingScript || io->postWakeScript || !plan ||
+        plan->reserved || state->threadCreated) {
+        if (error) *error = RCIOError(10, @"invalid TRO worker start");
         return NO;
     }
-    RCDuoWorkerRequest request = {
-        .magic = kDuoWorkerIOMagic,
-        .sequence = ++io->sequence,
-        .operation = RCDuoWorkerOpTROScript,
-        .length = sizeof(*plan),
-    };
-    fprintf(stderr, "RC DUO WORKER_IO script_send seq=%u state=begin\n",
-            request.sequence);
-    BOOL sent = RCIOTransfer(io->fd, &request, sizeof(request), YES) &&
-        RCIOTransfer(io->fd, (void *)plan, sizeof(*plan), YES);
-    fprintf(stderr, "RC DUO WORKER_IO script_send seq=%u sent=%d\n",
-            request.sequence, sent);
-    if (!sent) {
-        if (error) *error = RCIOError(11, @"TRO script request send failed");
+    state->plan = *plan;
+    io->pendingScript = 1;
+    int create = pthread_create(
+        &state->thread, NULL, RCIOWorkerTROScript, state);
+    if (create != 0) {
+        io->pendingScript = 0;
+        if (error) *error = RCIOError(10, [NSString stringWithFormat:
+            @"TRO worker thread creation failed: %d", create]);
         return NO;
     }
-    // The worker performs the owner store before this acknowledgement. A
-    // missing acknowledgement therefore leaves the owned threads quarantined.
-    io->pendingScriptSequence = request.sequence;
-    RCDuoWorkerReply reply = {0};
-    BOOL received = RCIOTransferTimedNonblocking(
-        io->fd, &reply, sizeof(reply), NO, 180000);
-    fprintf(stderr,
-        "RC DUO WORKER_IO script_owner_ack seq=%u received=%d status=%d mode=socket-frame errno=%d\n",
-        request.sequence, received, reply.status, received ? 0 : errno);
-    if (!received || reply.magic != kDuoWorkerIOMagic ||
-        reply.sequence != request.sequence || reply.length != 0 ||
-        reply.status != KRWStatusOK) {
+    state->threadCreated = YES;
+    if (!RCIOWaitForPhase(state, RCIOPhaseOwnerReady, 180000)) {
         if (error) *error = RCIOError(12,
-            @"TRO script owner store was not acknowledged");
+            @"TRO worker did not publish the owner store");
         return NO;
     }
-    return YES;
+    int status = KRWStatusInvalidArgument;
+    RCIOSnapshot(state, &status, NULL, NULL);
+    if (status != KRWStatusOK) io->pendingScript = 0;
+    return RCIOStatus(status, error, @"TRO owner store");
 }
 
 BOOL RCDuoWorkerIOTROFinish(RCDuoWorkerIO *io,
-                             RCDuoTROResult *result, NSError **error) {
-    if (!io || io->fd < 0 || !io->pendingScriptSequence || !result) {
-        if (error) *error = RCIOError(13, @"TRO script is not pending");
-        return NO;
-    }
-    uint32_t sequence = io->pendingScriptSequence;
-    fprintf(stderr,
-            "RC DUO WORKER_IO script_result_wait seq=%u mode=socket-frame nonblocking=1\n",
-            sequence);
-    RCDuoWorkerTROCommandFrame startFrame = {
-        .magic = kDuoWorkerTROCommandMagic,
-        .sequence = sequence,
-        .command = RCDuoWorkerCommandStart,
-    };
-    BOOL startSent = RCIOTransferTimedNonblocking(
-        io->fd, &startFrame, sizeof(startFrame), YES, 5000);
-    fprintf(stderr,
-        "RC DUO WORKER_IO script_start seq=%u sent=%d errno=%d\n",
-        sequence, startSent, startSent ? 0 : errno);
-    if (!startSent) {
+                            RCDuoTROResult *result, NSError **error)
+{
+    RCIOState *state = io ? io->state : NULL;
+    if (!state || !io->pendingScript || !result ||
+        !RCIOSendCommand(
+            state, RCIOPhaseOwnerReady, RCIOCommandStart) ||
+        !RCIOWaitForPhase(state, RCIOPhaseInitialReady, 180000)) {
         if (error) *error = RCIOError(13,
-            @"TRO script start frame failed");
+            @"TRO worker did not complete the stack handoff");
         return NO;
     }
-    uint64_t started = RCIOMonotonicMilliseconds();
-    RCDuoWorkerTROResultFrame frame = {0};
-    BOOL received = RCIOTransferTimedNonblocking(
-        io->fd, &frame, sizeof(frame), NO, 180000);
-    BOOL valid = received && frame.magic == kDuoWorkerTROResultMagic &&
-        frame.sequence == sequence;
-    int status = valid ? frame.status : KRWStatusPrimitiveFailed;
-    if (valid) {
-        *result = frame.result;
-        BOOL postWake =
-            (result->flags & RCDuoTROResultPostWakeArmed) != 0;
-        io->terminalScriptQuiesced = !postWake &&
-            (result->flags & RCDuoTROResultQuiesced) != 0;
-        io->postWakeScriptSequence = postWake ? sequence : 0;
-        io->postWakeTriggered = 0;
-        io->pendingScriptSequence = 0;
-        if (!postWake) {
-            close(io->fd);
-            io->fd = -1;
-        }
+    int status = KRWStatusPrimitiveFailed;
+    RCIOSnapshot(state, &status, result, NULL);
+    io->pendingScript = 0;
+    io->postWakeScript =
+        (result->flags & RCDuoTROResultPostWakeArmed) != 0;
+    io->terminalScriptQuiesced = !io->postWakeScript &&
+        (result->flags & RCDuoTROResultQuiesced) != 0;
+    if (status != KRWStatusOK && error) {
+        *error = RCIOError(14, [NSString stringWithFormat:
+            @"TRO worker failed at phase %u", result->phase]);
     }
-    uint64_t now = RCIOMonotonicMilliseconds();
-    unsigned waitMs = started && now && now >= started ?
-        (unsigned)MIN(now - started, UINT_MAX) : 0;
-    fprintf(stderr,
-        "RC DUO WORKER_IO script_result seq=%u mode=socket-frame valid=%d received=%d status=%d phase=%u flags=0x%x wait_ms=%u errno=%d\n",
-        sequence, valid, received, status, valid ? result->phase : 0,
-        valid ? result->flags : 0, waitMs, valid ? 0 : errno);
-    if (!valid || status != KRWStatusOK) {
-        if (error) *error = RCIOError(14, [NSString stringWithFormat:
-            @"TRO script failed at phase %u status %d",
-            valid ? result->phase : 0, status]);
-        return NO;
-    }
-    return YES;
+    return status == KRWStatusOK;
 }
 
-static BOOL RCIOSendPostWakeCommand(RCDuoWorkerIO *io, uint32_t command,
-                                    NSError **error, NSString *label) {
-    uint32_t sequence = io ? io->postWakeScriptSequence : 0;
-    if (!io || io->fd < 0 || !sequence) {
+BOOL RCDuoWorkerIOTROTrigger(RCDuoWorkerIO *io, NSError **error)
+{
+    RCIOState *state = io ? io->state : NULL;
+    if (!state || !io->postWakeScript || io->postWakeTriggered ||
+        !RCIOSendCommand(
+            state, RCIOPhaseInitialReady, RCIOCommandTrigger) ||
+        !RCIOWaitForPhase(state, RCIOPhaseTriggerReady, 180000)) {
         if (error) *error = RCIOError(18,
-            [NSString stringWithFormat:@"%@ script is not pending", label]);
+            @"post-wake trigger did not complete");
         return NO;
     }
-    RCDuoWorkerTROCommandFrame frame = {
-        .magic = kDuoWorkerTROCommandMagic,
-        .sequence = sequence,
-        .command = command,
-    };
-    BOOL sent = RCIOTransferTimedNonblocking(
-        io->fd, &frame, sizeof(frame), YES, 5000);
-    fprintf(stderr,
-        "RC DUO WORKER_IO post_wake_command label=%s seq=%u command=%u sent=%d mode=socket-frame errno=%d\n",
-        label.UTF8String ?: "unknown", sequence, command, sent,
-        sent ? 0 : errno);
-    if (!sent) {
-        if (error) *error = RCIOError(20, [NSString stringWithFormat:
-            @"%@ command frame failed", label]);
-        return NO;
+    int status = KRWStatusPrimitiveFailed;
+    RCDuoTROResult result = {0};
+    RCIOSnapshot(state, &status, &result, NULL);
+    BOOL passed = status == KRWStatusOK && result.phase == 8 &&
+        (result.flags & (RCDuoTROResultTriggered |
+                         RCDuoTROResultQuiesced)) ==
+        (RCDuoTROResultTriggered | RCDuoTROResultQuiesced);
+    // The worker consumed the Trigger command even if the kernel write failed.
+    // Cleanup must therefore send Restore from the TriggerReady phase.
+    io->postWakeTriggered = 1;
+    if (!passed && error) {
+        *error = RCIOError(19, @"post-wake trigger failed");
     }
-    return YES;
-}
-
-static BOOL RCIOWaitPostWakeCompletion(RCDuoWorkerIO *io,
-                                       uint32_t expectedPhase,
-                                       uint32_t requiredFlags,
-                                       NSError **error,
-                                       NSString *label) {
-    uint32_t sequence = io ? io->postWakeScriptSequence : 0;
-    if (!io || io->fd < 0 || !sequence) {
-        if (error) *error = RCIOError(18,
-            [NSString stringWithFormat:@"%@ script is not pending", label]);
-        return NO;
-    }
-    uint64_t started = RCIOMonotonicMilliseconds();
-    RCDuoWorkerTROResultFrame frame = {0};
-    BOOL received = RCIOTransferTimedNonblocking(
-        io->fd, &frame, sizeof(frame), NO, 180000);
-    BOOL valid = received && frame.magic == kDuoWorkerTROResultMagic &&
-        frame.sequence == sequence && frame.result.phase == expectedPhase;
-    int status = valid ? frame.status : KRWStatusPrimitiveFailed;
-    uint32_t flags = valid ? frame.result.flags : 0;
-    uint64_t now = RCIOMonotonicMilliseconds();
-    unsigned waitMs = started && now && now >= started ?
-        (unsigned)MIN(now - started, UINT_MAX) : 0;
-    fprintf(stderr,
-        "RC DUO WORKER_IO post_wake_result label=%s seq=%u valid=%d received=%d status=%d phase=%u flags=0x%x wait_ms=%u errno=%d\n",
-        label.UTF8String ?: "unknown", sequence, valid, received, status,
-        valid ? frame.result.phase : 0, flags, waitMs,
-        valid ? 0 : errno);
-    if (!valid || status != KRWStatusOK ||
-        (flags & requiredFlags) != requiredFlags) {
-        if (error) *error = RCIOError(19, [NSString stringWithFormat:
-            @"%@ failed at phase %u status %d flags 0x%x",
-            label, valid ? frame.result.phase : 0, status, flags]);
-        return NO;
-    }
-    return YES;
-}
-
-BOOL RCDuoWorkerIOTROTrigger(RCDuoWorkerIO *io, NSError **error) {
-    if (!io || io->fd < 0 || !io->postWakeScriptSequence ||
-        io->postWakeTriggered) {
-        if (error) *error = RCIOError(18,
-            @"post-wake trigger script is not armed");
-        return NO;
-    }
-    if (!RCIOSendPostWakeCommand(
-            io, RCDuoWorkerCommandTrigger, error, @"trigger")) return NO;
-    BOOL passed = RCIOWaitPostWakeCompletion(
-        io, 8, RCDuoTROResultTriggered | RCDuoTROResultQuiesced,
-        error, @"trigger");
-    if (passed) io->postWakeTriggered = 1;
     return passed;
 }
 
-BOOL RCDuoWorkerIOTRORestore(RCDuoWorkerIO *io, NSError **error) {
-    if (!io || io->fd < 0 || !io->postWakeScriptSequence) {
+BOOL RCDuoWorkerIOTRORestore(RCDuoWorkerIO *io, NSError **error)
+{
+    RCIOState *state = io ? io->state : NULL;
+    if (!state || !io->postWakeScript ||
+        !RCIOSendCommand(state,
+            io->postWakeTriggered ? RCIOPhaseTriggerReady :
+                                    RCIOPhaseInitialReady,
+            RCIOCommandRestore) ||
+        !RCIOWaitForPhase(state, RCIOPhaseRestoreReady, 180000)) {
         if (error) *error = RCIOError(18,
-            @"post-wake restore script is not armed");
+            @"post-wake restore did not complete");
         return NO;
     }
-    if (!RCIOSendPostWakeCommand(
-            io, RCDuoWorkerCommandRestore, error, @"restore")) return NO;
-    BOOL passed = RCIOWaitPostWakeCompletion(
-        io, 9, RCDuoTROResultRestored | RCDuoTROResultQuiesced,
-        error, @"restore");
+    int status = KRWStatusPrimitiveFailed;
+    RCDuoTROResult result = {0};
+    RCIOSnapshot(state, &status, &result, NULL);
+    BOOL passed = status == KRWStatusOK && result.phase == 9 &&
+        (result.flags & (RCDuoTROResultRestored |
+                         RCDuoTROResultQuiesced)) ==
+        (RCDuoTROResultRestored | RCDuoTROResultQuiesced);
     if (passed) {
         io->terminalScriptQuiesced = 1;
-        io->postWakeScriptSequence = 0;
+        io->postWakeScript = 0;
         io->postWakeTriggered = 0;
+    } else if (error) {
+        *error = RCIOError(19, @"post-wake restore failed");
     }
     return passed;
 }
 
-void RCDuoWorkerIOClose(RCDuoWorkerIO *io) {
-    if (!io) return;
-    if (io->fd >= 0) {
-        if (io->readSessionActive && !io->pendingScriptSequence &&
-            !io->postWakeScriptSequence) {
-            RCDuoWorkerIOReadSessionEnd(io, NULL);
-        }
-        if (!io->pendingScriptSequence && !io->postWakeScriptSequence)
-            RCIOExchange(io, RCDuoWorkerOpClose, 0, 0,
-                         NULL, 0, NULL, NULL);
-        close(io->fd);
-        io->fd = -1;
+void RCDuoWorkerIOClose(RCDuoWorkerIO *io)
+{
+    RCIOState *state = io ? io->state : NULL;
+    if (!state) return;
+    BOOL done = NO;
+    RCIOSnapshot(state, NULL, NULL, &done);
+    if (state->threadCreated && !done &&
+        (io->pendingScript || io->postWakeScript)) {
+        fprintf(stderr,
+            "RC DUO WORKER_IO retained=1 reason=active-worker\n");
+        return;
     }
+    if (state->threadCreated) pthread_join(state->thread, NULL);
+    pthread_cond_destroy(&state->changed);
+    pthread_mutex_destroy(&state->lock);
+    free(state);
+    memset(io, 0, sizeof(*io));
 }
 
 static uint32_t RCIOKernelVABits(void) {
@@ -727,48 +436,8 @@ static BOOL RCIOWorkerFindTROStackSignature(uint64_t savedState,
     return NO;
 }
 
-static BOOL RCIOWorkerSendResultFrame(int client, uint32_t sequence,
-                                      int status,
-                                      const RCDuoTROResult *result,
-                                      BOOL terminal) {
-    RCDuoWorkerTROResultFrame frame = {
-        .magic = kDuoWorkerTROResultMagic,
-        .sequence = sequence,
-        .status = status,
-        .result = *result,
-    };
-    BOOL sent = RCIOTransferTimedNonblocking(
-        client, &frame, sizeof(frame), YES, 5000);
-    fprintf(stderr,
-        "RC DUO WORKER_IO script_result_frame seq=%u status=%d phase=%u flags=0x%x sent=%d terminal=%d errno=%d\n",
-        sequence, status, result->phase, result->flags, sent, terminal,
-        sent ? 0 : errno);
-    return sent;
-}
-
-static BOOL RCIOWorkerWaitCommandFrame(int client, uint32_t sequence,
-                                       uint32_t command,
-                                       uint32_t timeoutMs) {
-    uint64_t started = RCIOMonotonicMilliseconds();
-    RCDuoWorkerTROCommandFrame frame = {0};
-    BOOL received = RCIOTransferTimedNonblocking(
-        client, &frame, sizeof(frame), NO, timeoutMs);
-    BOOL valid = received && frame.magic == kDuoWorkerTROCommandMagic &&
-        frame.sequence == sequence && frame.command == command;
-    uint64_t now = RCIOMonotonicMilliseconds();
-    unsigned waitMs = started && now && now >= started ?
-        (unsigned)MIN(now - started, UINT_MAX) : 0;
-    fprintf(stderr,
-        "RC DUO WORKER_IO post_wake_command_frame command=%u seq=%u received=%d valid=%d wait_ms=%u timeout_ms=%u errno=%d\n",
-        command, sequence, received, valid, waitMs, timeoutMs,
-        valid ? 0 : errno);
-    return valid;
-}
-
 static int RCIOWorkerRestorePostWake(
-    const RCDuoTROPostWakePlan *postWake,
-    const KRWDuoRemoteCallOffsets *o) {
-    (void)o;
+    const RCDuoTROPostWakePlan *postWake) {
     int finalStatus = KRWStatusOK;
     for (unsigned i = 0; i < 2; ++i) {
         int status = krw_kwrite64_exact(postWake->restoreAddress[i],
@@ -789,35 +458,13 @@ static int RCIOWorkerRestorePostWake(
     return finalStatus;
 }
 
-static int RCIOWorkerReadSessionBegin(void) {
-    return krw_uses_socket_carrier() ? KRWStatusOK :
-        krw_kread_bulk_session_begin();
-}
-
-static int RCIOWorkerReadSessionEnd(void) {
-    return krw_uses_socket_carrier() ? KRWStatusOK :
-        krw_kread_bulk_session_end();
-}
-
 static int RCIOWorkerCompleteWord(uint64_t address, uint64_t value) {
-    return krw_uses_socket_carrier() ?
-        krw_kwrite64_exact(address, value) : krw_kmax64(address, value);
+    return krw_kwrite64_exact(address, value);
 }
 
-static BOOL RCIOWorkerTROScript(
-    int client, const RCDuoWorkerRequest *request) {
-    RCDuoWorkerReply ack = {
-        .magic = kDuoWorkerIOMagic,
-        .sequence = request->sequence,
-        .status = KRWStatusInvalidArgument,
-    };
-    if (request->length != sizeof(RCDuoTROPlan) ||
-        request->address || request->value) {
-        RCIOTransfer(client, &ack, sizeof(ack), YES);
-        return NO;
-    }
-    RCDuoTROPlan plan = {0};
-    if (!RCIOTransfer(client, &plan, sizeof(plan), NO)) return NO;
+static void *RCIOWorkerTROScript(void *rawState) {
+    RCIOState *state = rawState;
+    RCDuoTROPlan plan = state->plan;
     const KRWDuoRemoteCallOffsets *o = &kKRWDuoRemoteCallOffsetsCurrent;
     BOOL hasPostWake = plan.postWake.triggerAddress != 0;
     BOOL postWakeValid = YES;
@@ -861,56 +508,50 @@ static BOOL RCIOWorkerTROScript(
         behaviorValid && postWakeValid;
     if (!valid) {
         fprintf(stderr, "RC DUO WORKER_IO script_plan=INVALID\n");
-        RCIOTransfer(client, &ack, sizeof(ack), YES);
-        return NO;
+        RCIOPublish(state, RCIOPhaseOwnerReady,
+                    KRWStatusInvalidArgument, NULL);
+        RCIOMarkDone(state);
+        return NULL;
     }
     fprintf(stderr,
-        "RC DUO WORKER_IO script_plan=PASS seq=%u helper=0x%016llx dummy=0x%016llx target_tro=0x%016llx mutex=0x%016llx behavior=0x%x flavor=%u post_wake=%d\n",
-        request->sequence, plan.helperThread, plan.dummyThread,
-        plan.targetTro, plan.dummyMutex, plan.behavior, plan.flavor,
-        hasPostWake);
+        "RC DUO WORKER_IO script_plan=PASS helper=0x%016llx dummy=0x%016llx target_tro=0x%016llx mutex=0x%016llx behavior=0x%x flavor=%u post_wake=%d\n",
+        plan.helperThread, plan.dummyThread, plan.targetTro,
+        plan.dummyMutex, plan.behavior, plan.flavor, hasPostWake);
     int status = RCIOWorkerCompleteWord(
         plan.dummyMutex, plan.ownerCtid);
     fprintf(stderr,
         "RC DUO WORKER_IO script_owner status=%d mutex=0x%016llx owner=0x%x\n",
         status, plan.dummyMutex, plan.ownerCtid);
-    ack.status = status;
-    if (!RCIOTransfer(client, &ack, sizeof(ack), YES) ||
-        status != KRWStatusOK) return NO;
+    RCIOPublish(state, RCIOPhaseOwnerReady, status, NULL);
+    if (status != KRWStatusOK) {
+        RCIOMarkDone(state);
+        return NULL;
+    }
 
-    // The controller resumes the helper only after receiving the owner ACK,
-    // then sends this fixed nonblocking start frame. Waiting for it removes
-    // the old race where the worker sampled a zero kstack before the helper
-    // had entered thread_set_exception_ports.
-    if (!RCIOWorkerWaitCommandFrame(client, request->sequence,
-                                    RCDuoWorkerCommandStart, 30000)) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO script_start=TIMEOUT seq=%u\n",
-            request->sequence);
+    RCDuoTROResult result = {.phase = 1};
+    // The controller resumes the helper after the owner store, then sends
+    // Start. Waiting removes the race with a zero kernel-stack pointer.
+    if (RCIOWaitForCommand(state, 30000) != RCIOCommandStart) {
+        fprintf(stderr, "RC DUO WORKER_IO script_start=TIMEOUT\n");
         int restoreStatus = krw_kwrite64_exact(plan.dummyMutex, 0);
         int drainStatus = krw_transport_quiesce(180000);
         fprintf(stderr,
             "RC DUO WORKER_IO script_start_recovery restore=%d drain=%d\n",
             restoreStatus, drainStatus);
-        return NO;
+        if (drainStatus == KRWStatusOK)
+            result.flags |= RCDuoTROResultQuiesced;
+        RCIOPublish(state, RCIOPhaseInitialReady,
+                    KRWStatusPrimitiveFailed, &result);
+        RCIOMarkDone(state);
+        return NULL;
     }
 
     // All following kernel I/O is initiated here, with no controller request.
     usleep(100000);
-    RCDuoTROResult result = {.phase = 1};
     uint64_t raw = 0, kstack = 0, savedSP = 0;
     uint64_t maskSlot = 0, mutexWord = 0;
     BOOL success = NO;
-    BOOL readSessionOpen = NO;
     uint32_t failurePhase = 0;
-    status = RCIOWorkerReadSessionBegin();
-    if (status != KRWStatusOK) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO script_read_session phase=stack begin=%d error=%s\n",
-            status, krw_last_error().UTF8String ?: "unknown");
-        goto release_mutex;
-    }
-    readSessionOpen = YES;
     for (unsigned attempt = 1; attempt <= 3; ++attempt) {
         result.phase = 2;
         if (RCIOWorkerRead64(plan.helperThread +
@@ -947,14 +588,6 @@ static BOOL RCIOWorkerTROScript(
     fprintf(stderr,
         "RC DUO WORKER_IO script_signature=PASS sp=0x%016llx slot=0x%016llx\n",
         result.kernelSP, result.troSlot);
-    status = RCIOWorkerReadSessionEnd();
-    readSessionOpen = NO;
-    if (status != KRWStatusOK) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO script_read_session phase=stack end=%d error=%s\n",
-            status, krw_last_error().UTF8String ?: "unknown");
-        goto release_mutex;
-    }
     result.phase = 4;
     result.flags |= RCDuoTROResultRetargetAttempted;
     status = krw_kwrite64_exact(result.troSlot, plan.targetTro);
@@ -1000,17 +633,6 @@ release_mutex:
     if (!(result.flags & RCDuoTROResultRetargeted))
         failurePhase = result.phase;
     result.phase = 5;
-    if (!readSessionOpen) {
-        status = RCIOWorkerReadSessionBegin();
-        if (status == KRWStatusOK) {
-            readSessionOpen = YES;
-        } else {
-            fprintf(stderr,
-                "RC DUO WORKER_IO script_read_session phase=mutex begin=%d error=%s\n",
-                status, krw_last_error().UTF8String ?: "unknown");
-            goto complete;
-        }
-    }
     for (unsigned attempt = 1; attempt <= 3; ++attempt) {
         if (RCIOWorkerRead64(plan.dummyMutex, &mutexWord,
                              "parked-mutex")) {
@@ -1029,14 +651,6 @@ release_mutex:
     if (((uint32_t)mutexWord & UINT32_C(0x0fffffff)) != plan.ownerCtid ||
         ((uint32_t)mutexWord & UINT32_C(0xf0000000)) !=
             UINT32_C(0x40000000) || (mutexWord >> 32) != 0) goto complete;
-    status = RCIOWorkerReadSessionEnd();
-    readSessionOpen = NO;
-    if (status != KRWStatusOK) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO script_read_session phase=mutex end=%d error=%s\n",
-            status, krw_last_error().UTF8String ?: "unknown");
-        goto complete;
-    }
     result.phase = 6;
     status = krw_kwrite64_exact(
         plan.dummyMutex, UINT64_C(0x0000000040000000));
@@ -1044,14 +658,6 @@ release_mutex:
         "RC DUO WORKER_IO script_handoff status=%d mutex=0x%016llx\n",
         status, plan.dummyMutex);
     if (status != KRWStatusOK) goto complete;
-    status = RCIOWorkerReadSessionBegin();
-    if (status != KRWStatusOK) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO script_read_session phase=handoff begin=%d error=%s\n",
-            status, krw_last_error().UTF8String ?: "unknown");
-        goto complete;
-    }
-    readSessionOpen = YES;
     // The waiter may consume the ownerless handoff before this read. Both the
     // published ownerless word and the resulting unlocked zero are safe.
     if (!RCIOWorkerRead64(plan.dummyMutex, &result.mutexReadback,
@@ -1059,14 +665,6 @@ release_mutex:
         (result.mutexReadback != UINT64_C(0x0000000040000000) &&
          result.mutexReadback != 0))
         goto complete;
-    status = RCIOWorkerReadSessionEnd();
-    readSessionOpen = NO;
-    if (status != KRWStatusOK) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO script_read_session phase=handoff end=%d error=%s\n",
-            status, krw_last_error().UTF8String ?: "unknown");
-        goto complete;
-    }
     result.flags |= RCDuoTROResultOwnerless;
     result.phase = 7;
     status = krw_transport_quiesce(180000);
@@ -1081,15 +679,6 @@ release_mutex:
                RCDuoTROResultQuiesced);
 
 complete:;
-    if (readSessionOpen) {
-        int endStatus = RCIOWorkerReadSessionEnd();
-        readSessionOpen = NO;
-        if (endStatus != KRWStatusOK) {
-            fprintf(stderr,
-                "RC DUO WORKER_IO script_read_session cleanup_end=%d error=%s\n",
-                endStatus, krw_last_error().UTF8String ?: "unknown");
-        }
-    }
     if (!success && failurePhase) result.phase = failurePhase;
     int finalStatus = success ? KRWStatusOK : KRWStatusPrimitiveFailed;
     if (success && hasPostWake)
@@ -1098,37 +687,36 @@ complete:;
         "RC DUO WORKER_IO script_result status=%d phase=%u flags=0x%x sp=0x%016llx slot=0x%016llx handoff=0x%016llx\n",
         finalStatus, result.phase, result.flags, result.kernelSP,
         result.troSlot, result.mutexReadback);
-    BOOL published = RCIOWorkerSendResultFrame(
-        client, request->sequence, finalStatus, &result,
-        !success || !hasPostWake);
-    if (!published || !success || !hasPostWake) return published;
+    RCIOPublish(state, RCIOPhaseInitialReady, finalStatus, &result);
+    if (!success || !hasPostWake) {
+        RCIOMarkDone(state);
+        return NULL;
+    }
 
-    // The target exception action is not installed until the controller wakes
-    // the parked helper. Wait for that verified helper return before issuing
-    // AST_GUARD. The socket is kept nonblocking throughout this parked-helper
-    // interval so a lost frame cannot strand either process in sbwait.
-    if (!RCIOWorkerWaitCommandFrame(client, request->sequence,
-                                    RCDuoWorkerCommandTrigger, 120000)) {
+    /* The target action is installed only after the controller wakes the
+     * parked helper. Trigger sets the prevalidated AST word. A direct Restore
+     * command skips that write and performs the same failure cleanup. */
+    RCIOCommand command = RCIOWaitForCommand(state, 120000);
+    if (command != RCIOCommandTrigger) {
         result.phase = 9;
         result.flags &= ~RCDuoTROResultQuiesced;
-        finalStatus = RCIOWorkerRestorePostWake(&plan.postWake, o);
+        finalStatus = RCIOWorkerRestorePostWake(&plan.postWake);
         if (finalStatus == KRWStatusOK) {
             result.flags |= RCDuoTROResultRestored |
                 RCDuoTROResultQuiesced;
         }
-        RCIOWorkerSendResultFrame(
-            client, request->sequence, KRWStatusPrimitiveFailed,
-            &result, YES);
-        return NO;
+        RCIOPublish(state, RCIOPhaseRestoreReady,
+                    command == RCIOCommandRestore ?
+                        finalStatus : KRWStatusPrimitiveFailed,
+                    &result);
+        RCIOMarkDone(state);
+        return NULL;
     }
 
     result.phase = 8;
     result.flags &= ~RCDuoTROResultQuiesced;
-    finalStatus = krw_uses_socket_carrier() ?
-        krw_kwrite64_exact_noreadback(
-            plan.postWake.triggerAddress, plan.postWake.triggerValue) :
-        krw_kmax64(
-            plan.postWake.triggerAddress, plan.postWake.triggerValue);
+    finalStatus = krw_kwrite64_exact_noreadback(
+        plan.postWake.triggerAddress, plan.postWake.triggerValue);
     fprintf(stderr,
         "RC DUO WORKER_IO post_wake_trigger address=0x%016llx value=0x%016llx status=%d\n",
         plan.postWake.triggerAddress, plan.postWake.triggerValue,
@@ -1142,211 +730,20 @@ complete:;
         if (finalStatus == KRWStatusOK)
             result.flags |= RCDuoTROResultQuiesced;
     }
-    published = RCIOWorkerSendResultFrame(
-        client, request->sequence, finalStatus, &result, NO);
-    if (!published) return NO;
+    RCIOPublish(state, RCIOPhaseTriggerReady, finalStatus, &result);
 
-    // Whether triggering succeeded or not, accept a restoration command so
-    // the controller can unwind the three temporary target words.
-    BOOL restoreCommand = RCIOWorkerWaitCommandFrame(
-        client, request->sequence,
-        RCDuoWorkerCommandRestore, 120000);
+    command = RCIOWaitForCommand(state, 120000);
     result.phase = 9;
     result.flags &= ~RCDuoTROResultQuiesced;
-    finalStatus = RCIOWorkerRestorePostWake(&plan.postWake, o);
+    finalStatus = RCIOWorkerRestorePostWake(&plan.postWake);
     if (finalStatus == KRWStatusOK) {
         result.flags |= RCDuoTROResultRestored |
             RCDuoTROResultQuiesced;
     }
-    published = RCIOWorkerSendResultFrame(
-        client, request->sequence,
-        restoreCommand ? finalStatus : KRWStatusPrimitiveFailed,
-        &result, YES);
-    return published && restoreCommand && finalStatus == KRWStatusOK;
-}
-
-void RCDuoWorkerIOServer(void) {
-    uint8_t token[16] = {0};
-    if (!RCIOParseToken(token) ||
-        !krw_duo_remotecall_milestone_is_supported()) {
-        fprintf(stderr, "RC DUO WORKER_IO server_identity_or_token=FAIL\n");
-        return;
-    }
-    int init = krw_init(nil);
-    if (init != KRWStatusOK) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO server_init=%d error=%s\n",
-            init, krw_last_error().UTF8String ?: "none");
-        return;
-    }
-    KRWInfo info = krw_info();
-    int listener = socket(AF_INET, SOCK_STREAM, 0);
-    if (listener < 0) {
-        fprintf(stderr, "RC DUO WORKER_IO socket_errno=%d\n", errno);
-        return;
-    }
-    int reuse = 1;
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-    struct sockaddr_in address = RCIOAddress();
-    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(listener, 1) < 0) {
-        fprintf(stderr, "RC DUO WORKER_IO bind_errno=%d\n", errno);
-        close(listener);
-        return;
-    }
-    fprintf(stderr,
-        "RC DUO WORKER_IO ready=1 pid=%d slide=0x%016llx\n",
-        getpid(), info.kernelSlide);
-    fd_set set;
-    FD_ZERO(&set);
-    FD_SET(listener, &set);
-    struct timeval wait = {.tv_sec = 600};
-    int selected = select(listener + 1, &set, NULL, NULL, &wait);
-    if (selected != 1) {
-        fprintf(stderr, "RC DUO WORKER_IO accept_wait=%d errno=%d\n",
-                selected, selected < 0 ? errno : 0);
-        close(listener);
-        return;
-    }
-    int client = accept(listener, NULL, NULL);
-    close(listener);
-    if (client < 0) {
-        fprintf(stderr, "RC DUO WORKER_IO accept_errno=%d\n", errno);
-        return;
-    }
-    RCIOSetSocketOptions(client);
-    RCDuoWorkerHello hello = {0};
-    BOOL helloRead = RCIOTransfer(client, &hello, sizeof(hello), NO);
-    BOOL authenticated = helloRead &&
-        hello.magic == kDuoWorkerIOMagic &&
-        hello.slide == info.kernelSlide && hello.base == info.kernelBase &&
-        memcmp(hello.token, token, sizeof(token)) == 0;
-    RCDuoWorkerHelloReply helloReply = {
-        .magic = kDuoWorkerIOMagic,
-        .slide = info.kernelSlide,
-        .base = info.kernelBase,
-        .status = authenticated ? 0 : 1,
-    };
-    RCIOTransfer(client, &helloReply, sizeof(helloReply), YES);
-    if (!authenticated) {
-        fprintf(stderr, "RC DUO WORKER_IO auth=FAIL\n");
-        close(client);
-        return;
-    }
-    fprintf(stderr,
-        "RC DUO WORKER_IO auth=PASS mode=socket-frame nonblocking=1\n");
-    uint32_t expectedSequence = 1;
-    BOOL usedCarrier = NO;
-    BOOL terminalScript = NO;
-    BOOL bulkSessionActive = NO;
-    for (;;) {
-        RCDuoWorkerRequest request = {0};
-        if (!RCIOTransfer(client, &request, sizeof(request), NO)) break;
-        RCDuoWorkerReply reply = {
-            .magic = kDuoWorkerIOMagic,
-            .sequence = expectedSequence,
-            .status = KRWStatusInvalidArgument,
-        };
-        BOOL valid = request.magic == kDuoWorkerIOMagic &&
-            request.sequence == expectedSequence &&
-            request.reserved == 0;
-        if (!valid) {
-            fprintf(stderr,
-                "RC DUO WORKER_IO request_invalid seq=%u expected=%u\n",
-                request.sequence, expectedSequence);
-            break;
-        }
-        ++expectedSequence;
-        if (request.operation == RCDuoWorkerOpTROScript) {
-            usedCarrier = YES;
-            terminalScript = YES;
-            fprintf(stderr,
-                "RC DUO WORKER_IO script_request seq=%u state=received\n",
-                request.sequence);
-            BOOL published = RCIOWorkerTROScript(client, &request);
-            fprintf(stderr,
-                "RC DUO WORKER_IO script_terminal published=%d\n",
-                published);
-            if (!published) break;
-            terminalScript = NO;
-            continue;
-        }
-        uint64_t start = (uint64_t)clock();
-        switch ((RCDuoWorkerOp)request.operation) {
-            case RCDuoWorkerOpRead:
-                if (request.length > 0 &&
-                    request.length <= sizeof(reply.data) &&
-                    request.value == 0) {
-                    usedCarrier = YES;
-                    reply.status = krw_kreadbuf(request.address, reply.data,
-                                                 request.length);
-                    if (reply.status == KRWStatusOK)
-                        reply.length = request.length;
-                }
-                break;
-            case RCDuoWorkerOpWrite64:
-                if (request.length == 0 && (request.address & 7) == 0) {
-                    usedCarrier = YES;
-                    reply.status = bulkSessionActive ?
-                        krw_kwrite64_observed(request.address,
-                                              request.value) :
-                        krw_kwrite64_exact(request.address,
-                                            request.value);
-                }
-                break;
-            case RCDuoWorkerOpMax64:
-                if (request.length == 0 && (request.address & 7) == 0) {
-                    usedCarrier = YES;
-                    reply.status = RCIOWorkerCompleteWord(
-                        request.address, request.value);
-                }
-                break;
-            case RCDuoWorkerOpQuiesce:
-                if (!request.address && !request.value && !request.length)
-                    reply.status = krw_transport_quiesce(180000);
-                break;
-            case RCDuoWorkerOpReadSessionBegin:
-                if (!request.address && !request.value && !request.length) {
-                    reply.status = RCIOWorkerReadSessionBegin();
-                    if (reply.status == KRWStatusOK &&
-                        !krw_uses_socket_carrier())
-                        bulkSessionActive = YES;
-                }
-                break;
-            case RCDuoWorkerOpReadSessionEnd:
-                if (!request.address && !request.value && !request.length) {
-                    reply.status = RCIOWorkerReadSessionEnd();
-                    if (reply.status == KRWStatusOK)
-                        bulkSessionActive = NO;
-                }
-                break;
-            case RCDuoWorkerOpClose:
-                if (!request.address && !request.value && !request.length)
-                    reply.status = KRWStatusOK;
-                break;
-            default:
-                break;
-        }
-        fprintf(stderr,
-            "RC DUO WORKER_IO op=%u seq=%u address=0x%016llx length=%u status=%d cpu_ticks=%llu error=%s\n",
-            request.operation, request.sequence, request.address,
-            request.length, reply.status,
-            (unsigned long long)((uint64_t)clock() - start),
-            reply.status == KRWStatusOK ? "none" :
-                (krw_last_error().UTF8String ?: "unknown"));
-        if (!RCIOTransfer(client, &reply, sizeof(reply), YES)) break;
-        if (request.operation == RCDuoWorkerOpClose) break;
-    }
-    int sessionEnd = bulkSessionActive ?
-        krw_kread_bulk_session_end() : KRWStatusOK;
-    if (sessionEnd != KRWStatusOK) {
-        fprintf(stderr,
-            "RC DUO WORKER_IO final_read_session_end=%d error=%s\n",
-            sessionEnd, krw_last_error().UTF8String ?: "unknown");
-    }
-    if (usedCarrier && !terminalScript) {
-        int drain = krw_transport_quiesce(180000);
-        fprintf(stderr, "RC DUO WORKER_IO final_quiesce=%d\n", drain);
-    }
-    close(client);
+    RCIOPublish(state, RCIOPhaseRestoreReady,
+                command == RCIOCommandRestore ?
+                    finalStatus : KRWStatusPrimitiveFailed,
+                &result);
+    RCIOMarkDone(state);
+    return NULL;
 }

@@ -1,15 +1,12 @@
 #import <Foundation/Foundation.h>
-#import <stdatomic.h>
 #import <stdint.h>
 
 typedef struct {
-    int fd;
+    void *state;
     uint32_t terminalScriptQuiesced;
-    uint32_t sequence;
-    uint32_t pendingScriptSequence;
-    uint32_t postWakeScriptSequence;
+    uint32_t pendingScript;
+    uint32_t postWakeScript;
     uint32_t postWakeTriggered;
-    uint32_t readSessionActive;
     uint64_t slide;
     uint64_t base;
 } RCDuoWorkerIO;
@@ -56,40 +53,20 @@ enum {
     RCDuoTROResultRestored = 1u << 6,
 };
 
-/// One authenticated localhost connection to the foreground worker.
-/// The token is supplied to both signed app processes with --rc-token.
-BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO *io,
-                          const _Atomic BOOL *expired,
-                          NSError **error);
+BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO *io, NSError **error);
 BOOL RCDuoWorkerIORead(RCDuoWorkerIO *io, uint64_t address,
                        void *output, size_t size, NSError **error);
-BOOL RCDuoWorkerIOReadSessionBegin(RCDuoWorkerIO *io, NSError **error);
-BOOL RCDuoWorkerIOReadSessionEnd(RCDuoWorkerIO *io, NSError **error);
 BOOL RCDuoWorkerIOWrite64(RCDuoWorkerIO *io, uint64_t address,
                           uint64_t value, NSError **error);
-BOOL RCDuoWorkerIOMax64(RCDuoWorkerIO *io, uint64_t address,
-                        uint64_t value, NSError **error);
 BOOL RCDuoWorkerIOQuiesce(RCDuoWorkerIO *io, NSError **error);
-/// Queue all handoff I/O before the controller's helper takes the dummy lock.
-/// Begin returns only after the worker has stored the forged owner. Finish
-/// polls a fixed socket frame with MSG_DONTWAIT; it never enters a blocking
-/// socket receive while the helper is parked.
+
+/* TROBegin starts an autonomous thread and returns after it stores the forged
+ * mutex owner. TROFinish releases that thread to find and retarget the parked
+ * helper stack. Trigger and Restore run only after the matching prior phase. */
 BOOL RCDuoWorkerIOTROBegin(RCDuoWorkerIO *io,
-                            const RCDuoTROPlan *plan, NSError **error);
+                           const RCDuoTROPlan *plan, NSError **error);
 BOOL RCDuoWorkerIOTROFinish(RCDuoWorkerIO *io,
-                             RCDuoTROResult *result, NSError **error);
-/// After the helper has returned from thread_set_exception_ports, tell the
-/// autonomous worker to set the prevalidated AST word. Commands and results
-/// use fixed, sequence-bound frames and nonblocking timed transfers.
+                            RCDuoTROResult *result, NSError **error);
 BOOL RCDuoWorkerIOTROTrigger(RCDuoWorkerIO *io, NSError **error);
-/// Restore the two prevalidated target words while the exception target is
-/// parked, drain the worker carrier, and retire the autonomous script.
 BOOL RCDuoWorkerIOTRORestore(RCDuoWorkerIO *io, NSError **error);
 void RCDuoWorkerIOClose(RCDuoWorkerIO *io);
-
-/// Foreground service for the resolved Duo layout.
-/// Enables a process-local random token for the in-app worker topology. Call
-/// this before starting the server thread. Cross-process callers still use
-/// the explicit --rc-token argument.
-void RCDuoWorkerIOPrepareLocalToken(void);
-void RCDuoWorkerIOServer(void);
