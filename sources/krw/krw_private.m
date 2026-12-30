@@ -57,25 +57,7 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
 }
 
 int krw_kwrite64_exact(uint64_t address, uint64_t value) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
-        KRWContext* context = KRWAPIContext();
-        if (!context.primitiveActive) {
-            return KRWAPISetError(KRWStatusNotReady, @"kwrite64_exact before krw_init");
-        }
-        if ([context isStableSocketCarrierActive]) {
-            return krw_kwritebuf(address, &value, sizeof(value));
-        }
-        NSError* error = nil;
-        if (![context write64ExactAtAddress:address value:value error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwrite64_exact %@ failed: %@", KRWHex64(address), error.localizedDescription ?: context.lastError]);
-        }
-        KRWAPIClearError();
-        return KRWStatusOK;
-    } @finally {
-        [lock unlock];
-    }
+    return krw_kwritebuf(address, &value, sizeof(value));
 }
 
 int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {

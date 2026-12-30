@@ -41,19 +41,10 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
 }
 
 @interface KRWContext (PrimitiveDispatch)
-- (BOOL)aneReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
 - (BOOL)aneWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 - (BOOL)socketCarrierReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
 - (BOOL)socketCarrierWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 @end
-
-static BOOL KRWANEDirectRead(KRWContext* context, uint64_t address, void* output, size_t size, NSError** error) {
-    return [context aneReadAtAddress:address output:output size:size error:error];
-}
-
-static BOOL KRWANEDirectWrite(KRWContext* context, uint64_t address, const void* input, size_t size, NSError** error) {
-    return [context aneWriteAtAddress:address input:input size:size error:error];
-}
 
 static BOOL KRWSocketRead(KRWContext* context, uint64_t address, void* output, size_t size, NSError** error) {
     return [context socketCarrierReadAtAddress:address output:output size:size error:error];
@@ -87,8 +78,7 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
 }
 
 - (BOOL)isPrimitiveActive {
-    if (!self.ready || !_primitives.read || !_primitives.write) return NO;
-    return ![self supportsStableSocketCarrier] || [self isStableSocketCarrierActive];
+    return self.ready && _primitives.read && _primitives.write && [self isStableSocketCarrierActive];
 }
 
 - (void)selectRuntimePrimitives {
@@ -98,10 +88,7 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
             .write = KRWSocketWrite,
         };
     } else {
-        _primitives = (KRWPrimitivePair){
-            .read = KRWANEDirectRead,
-            .write = KRWANEDirectWrite,
-        };
+        _primitives = (KRWPrimitivePair){0};
     }
 }
 
@@ -354,9 +341,7 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
     }
 
     if (![self supportsStableSocketCarrier]) {
-        [self selectRuntimePrimitives];
-        [self emit:@"KRW carrier selected: ANE"];
-        return YES;
+        return [self fail:@"target has no stable socket carrier" code:99 error:error];
     }
 
     NSError* carrierError = nil;
@@ -381,36 +366,6 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
 }
 
 #pragma mark - Selected buffer dispatch
-
-- (BOOL)aneReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error {
-    if (size == 0) return YES;
-    uint64_t end = 0;
-    if (!output || !KRWIsCanonicalKernelAddress(address) || __builtin_add_overflow(address, (uint64_t)size - 1, &end) || !KRWIsCanonicalKernelAddress(end)) {
-        return [self fail:@"ANE read received an invalid kernel range" code:63 error:error];
-    }
-
-    // Compose arbitrary buffers from the fixed HOST_VM_INFO64 copyout relay.
-    // Each 8-byte read restores the relay before returning. The caller's
-    // target is never modified.
-    uint8_t* destination = output;
-    uint64_t cursor = address;
-    size_t remaining = size;
-    while (remaining != 0) {
-        uint64_t wordAddress = cursor & ~7ULL;
-        uint64_t word = 0;
-        if (![self aneRead64AtAddress:wordAddress value:&word error:error]) {
-            return NO;
-        }
-        size_t wordOffset = (size_t)(cursor - wordAddress);
-        size_t available = sizeof(word) - wordOffset;
-        size_t amount = remaining < available ? remaining : available;
-        memcpy(destination, (const uint8_t*)&word + wordOffset, amount);
-        destination += amount;
-        cursor += amount;
-        remaining -= amount;
-    }
-    return YES;
-}
 
 - (BOOL)aneWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error {
     if (size == 0) return YES;
