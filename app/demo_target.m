@@ -103,49 +103,30 @@ static uint64_t RCDecodeSMRPointer(uint64_t raw, uint32_t bits) {
     return (canonical & ~tagMask) | (raw & tagMask);
 }
 
-static BOOL RCPIDHashTable(const RCDemoLayout* layout, uint64_t* table, uint32_t* mask, NSString** error) {
+static BOOL RCResolveProc(const RCDemoLayout* layout, pid_t wanted, uint64_t* proc) {
     uint64_t descriptor = 0;
-    if (!layout || !table || !mask || !RCRead(layout->pid_hash_descriptor, &descriptor, sizeof(descriptor))) {
-        return RCFail(error, @"could not read the PID-hash descriptor");
-    }
+    if (!layout || !proc || !RCRead(layout->pid_hash_descriptor, &descriptor, sizeof(descriptor))) return NO;
     unsigned shift = (unsigned)((descriptor >> 48) & 0x3f);
-    uint64_t candidateMask = shift < 64 ? UINT64_MAX >> shift : 0;
-    uint64_t candidateTable = KRWPointerForAccess(descriptor, layout->kernel_va_bits);
-    if (shift < 32 || candidateMask < 7 || candidateMask > UINT16_MAX || (candidateMask & (candidateMask + 1)) != 0 || !RCKernelPointer(candidateTable, layout->kernel_va_bits)) {
-        return RCFail(error, @"PID-hash descriptor is invalid");
-    }
-    *table = candidateTable;
-    *mask = (uint32_t)candidateMask;
-    return YES;
-}
-
-static BOOL RCResolveProc(const RCDemoLayout* layout, pid_t wanted, uint64_t* proc, NSString** error) {
-    uint64_t table = 0;
-    uint32_t mask = 0;
-    if (!proc || !RCPIDHashTable(layout, &table, &mask, error)) return NO;
+    uint64_t mask = shift < 64 ? UINT64_MAX >> shift : 0;
+    uint64_t table = KRWPointerForAccess(descriptor, layout->kernel_va_bits);
+    if (shift < 32 || mask < 7 || mask > UINT16_MAX || (mask & (mask + 1)) || !RCKernelPointer(table, layout->kernel_va_bits)) return NO;
     uint64_t index = KRWPIDHash((uint32_t)wanted) & mask;
 
     uint64_t rawLink = 0;
-    if (!RCRead(table + index * sizeof(uint64_t), &rawLink, sizeof(rawLink))) {
-        return RCFail(error, @"could not read the PID-hash bucket");
-    }
+    if (!RCRead(table + index * sizeof(uint64_t), &rawLink, sizeof(rawLink))) return NO;
     for (unsigned chain = 0; chain < 24 && rawLink; ++chain) {
         uint64_t link = KRWPointerForAccess(rawLink, layout->kernel_va_bits);
         if (!RCKernelPointer(link, layout->kernel_va_bits) || link < layout->proc_pid_hash_link) break;
         uint64_t candidate = link - layout->proc_pid_hash_link;
         uint32_t pid = UINT32_MAX;
-        if (!RCRead(candidate + layout->proc_pid, &pid, sizeof(pid))) {
-            return RCFail(error, @"could not validate a PID-hash entry");
-        }
+        if (!RCRead(candidate + layout->proc_pid, &pid, sizeof(pid))) return NO;
         if (pid == (uint32_t)wanted) {
             *proc = candidate;
             return YES;
         }
-        if (!RCRead(link, &rawLink, sizeof(rawLink))) {
-            return RCFail(error, @"could not follow the PID-hash chain");
-        }
+        if (!RCRead(link, &rawLink, sizeof(rawLink))) return NO;
     }
-    return RCFail(error, [NSString stringWithFormat:@"PID %d is absent from its kernel hash bucket", wanted]);
+    return NO;
 }
 
 static BOOL RCProcNameMatches(const RCDemoLayout* layout, uint64_t proc, const char* wanted) {
@@ -154,7 +135,7 @@ static BOOL RCProcNameMatches(const RCDemoLayout* layout, uint64_t proc, const c
     return length > 0 && length < sizeof(observed) && RCKernelPointer(proc, layout->kernel_va_bits) && RCRead(proc + layout->proc_name, observed, length + 1) &&
            memcmp(observed, wanted, length + 1) == 0;
 }
-static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* taskOut, NSString** error) {
+static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* taskOut) {
     uint64_t procRO = 0, task = 0, thread = 0, tro = 0;
     uint64_t owner = 0, ownerProc = 0, ownerTask = 0, predecessor = 0;
     uint32_t ctid = 0;
@@ -163,33 +144,30 @@ static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* t
         !RCReadPointer(thread + layout->thread_t_tro, layout->kernel_va_bits, &tro) || !RCReadPointer(tro + layout->thread_ro_owner, layout->kernel_va_bits, &owner) ||
         !RCReadPointer(tro + layout->thread_ro_proc, layout->kernel_va_bits, &ownerProc) || !RCReadPointer(tro + layout->thread_ro_task, layout->kernel_va_bits, &ownerTask) ||
         !RCReadPointer(thread + layout->thread_task_threads + 8, layout->kernel_va_bits, &predecessor) || !RCRead(thread + layout->thread_ctid, &ctid, sizeof(ctid)) || owner != thread ||
-        ownerProc != proc || ownerTask != task || predecessor != task + layout->task_threads || ctid == 0) {
-        return RCFail(error, @"proc, task, thread, and thread-ro ownership did not match");
-    }
+        ownerProc != proc || ownerTask != task || predecessor != task + layout->task_threads || ctid == 0)
+        return NO;
     *taskOut = task;
     return YES;
 }
 
-static BOOL RCResolvePortKobject(const RCDemoLayout* layout, uint64_t task, mach_port_t name, uint64_t* object, NSString** error) {
+static BOOL RCResolvePortKobject(const RCDemoLayout* layout, uint64_t task, mach_port_t name, uint64_t* object) {
     uint64_t space = 0;
     uint64_t rawTable = 0;
     uint64_t port = 0;
     if (!layout || !object || !RCKernelPointer(task, layout->kernel_va_bits) || !RCReadPointer(task + layout->task_itk_space, layout->kernel_va_bits, &space) ||
-        !RCRead(space + layout->ipc_space_table, &rawTable, sizeof(rawTable))) {
-        return RCFail(error, @"live task IPC anchors did not resolve");
-    }
+        !RCRead(space + layout->ipc_space_table, &rawTable, sizeof(rawTable)))
+        return NO;
     uint64_t table = RCDecodeSMRPointer(rawTable, layout->kernel_va_bits);
     uint64_t entry = table + ((uint64_t)(uint32_t)name >> 8) * layout->ipc_entry_size;
     if (!RCKernelPointer(table, layout->kernel_va_bits) || !RCReadPointer(entry + layout->ipc_entry_object, layout->kernel_va_bits, &port) ||
-        !RCReadPointer(port + layout->ipc_port_kobject, layout->kernel_va_bits, object)) {
-        return RCFail(error, @"Mach port kobject did not resolve");
-    }
+        !RCReadPointer(port + layout->ipc_port_kobject, layout->kernel_va_bits, object))
+        return NO;
     return YES;
 }
 
-static BOOL RCResolveIPC(RCDemoLayout* layout, NSString** error) {
+static BOOL RCResolveIPC(RCDemoLayout* layout) {
     uint64_t object = 0;
-    return RCResolvePortKobject(layout, layout->self_task, mach_task_self(), &object, error) && (object == layout->self_task || RCFail(error, @"live task port did not point back to its task"));
+    return RCResolvePortKobject(layout, layout->self_task, mach_task_self(), &object) && object == layout->self_task;
 }
 
 static BOOL RCDyldSharedCacheSlide(uint32_t* slide) {
@@ -206,14 +184,12 @@ static BOOL RCDyldSharedCacheSlide(uint32_t* slide) {
     return NO;
 }
 
-static BOOL RCResolveSharedCacheSlide(RCDemoLayout* layout, NSString** error) {
+static BOOL RCResolveSharedCacheSlide(RCDemoLayout* layout) {
     uint32_t liveSlide = 0;
     uint32_t kernelSlide = 0;
-    if (!layout->task_shared_region_slide || !RCDyldSharedCacheSlide(&liveSlide) || liveSlide == 0 ||
-        !RCRead(layout->self_task + layout->task_shared_region_slide, &kernelSlide, sizeof(kernelSlide)) || kernelSlide != liveSlide) {
-        return RCFail(error, @"task shared-cache slide did not match the live process");
-    }
-    return YES;
+    if (!layout->task_shared_region_slide || !RCDyldSharedCacheSlide(&liveSlide) || liveSlide == 0 || !RCRead(layout->self_task + layout->task_shared_region_slide, &kernelSlide, sizeof(kernelSlide)))
+        return NO;
+    return kernelSlide == liveSlide;
 }
 
 BOOL RCDemoResolveTarget(NSString** error) {
@@ -261,11 +237,11 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.ipc_entry_size = RCIPCEntrySize;
     layout.ipc_port_kobject = RCIPCPortKobjectOffset;
     uint64_t selfProc = 0;
-    if (!RCResolveProc(&layout, getpid(), &selfProc, error) || !RCResolveTask(&layout, selfProc, &layout.self_task, error) || !RCResolveIPC(&layout, error) ||
-        (layout.target == RCDemoTargetDuo && !RCResolveSharedCacheSlide(&layout, error))) {
+    if (!RCResolveProc(&layout, getpid(), &selfProc) || !RCResolveTask(&layout, selfProc, &layout.self_task) || !RCResolveIPC(&layout) ||
+        (layout.target == RCDemoTargetDuo && !RCResolveSharedCacheSlide(&layout))) {
         memset(&gLayout, 0, sizeof(gLayout));
         gLayoutReady = NO;
-        return NO;
+        return RCFail(error, @"live kernel object validation failed");
     }
     gLayout = layout;
     gLayoutReady = YES;
@@ -284,21 +260,21 @@ BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc, NSString** error) {
     if (!gLayoutReady || pid <= 0 || !proc) {
         return RCFail(error, @"RemoteCall layout is not ready");
     }
-    return RCResolveProc(&gLayout, pid, proc, error);
+    return RCResolveProc(&gLayout, pid, proc) || RCFail(error, @"PID hash lookup failed");
 }
 
 BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task, NSString** error) {
     if (!gLayoutReady) {
         return RCFail(error, @"RemoteCall layout is not ready");
     }
-    return RCResolveTask(&gLayout, proc, task, error);
+    return RCResolveTask(&gLayout, proc, task) || RCFail(error, @"process ownership validation failed");
 }
 
 BOOL RCDemoResolvePortKobject(uint64_t task, mach_port_t port, uint64_t* object, NSString** error) {
     if (!gLayoutReady || !MACH_PORT_VALID(port)) {
         return RCFail(error, @"RemoteCall layout or Mach port is invalid");
     }
-    return RCResolvePortKobject(&gLayout, task, port, object, error);
+    return RCResolvePortKobject(&gLayout, task, port, object) || RCFail(error, @"Mach port lookup failed");
 }
 
 static BOOL RCPIDNameMatches(pid_t pid, const char* name) {
@@ -307,7 +283,7 @@ static BOOL RCPIDNameMatches(pid_t pid, const char* name) {
         return YES;
     }
     uint64_t proc = 0;
-    return gLayoutReady && RCResolveProc(&gLayout, pid, &proc, NULL) && RCProcNameMatches(&gLayout, proc, name);
+    return gLayoutReady && RCResolveProc(&gLayout, pid, &proc) && RCProcNameMatches(&gLayout, proc, name);
 }
 
 pid_t RCDemoPIDForName(const char* name) {
