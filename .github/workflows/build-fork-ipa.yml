@@ -1,0 +1,61 @@
+name: Build patched Terminus IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Select Xcode 27.2
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "SDK path: $(xcrun --sdk iphoneos --show-sdk-path)"
+
+      - name: Host offsets test (includes iPhone14,5 / 24A446)
+        run: |
+          set -euo pipefail
+          clang -Wall -Wextra -O2 -I sources/kaslr tests/offsets_test.c sources/kaslr/offsets.c -o "$RUNNER_TEMP/offsets_test"
+          "$RUNNER_TEMP/offsets_test"
+
+      - name: Build Terminus (unsigned)
+        run: >-
+          xcodebuild
+          -project Terminus.xcodeproj
+          -scheme Terminus
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/Terminus"
+          CODE_SIGNING_ALLOWED=NO
+          clean build
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/TerminusIPA"
+          mkdir -p "$RUNNER_TEMP/TerminusIPA/Payload"
+          cp -R "$RUNNER_TEMP/Terminus/Build/Products/Release-iphoneos/Terminus.app" \
+            "$RUNNER_TEMP/TerminusIPA/Payload/"
+          cd "$RUNNER_TEMP/TerminusIPA"
+          zip -qry "$GITHUB_WORKSPACE/Terminus-patched-unsigned.ipa" Payload
+          shasum -a 256 "$GITHUB_WORKSPACE/Terminus-patched-unsigned.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Terminus-patched-unsigned
+          path: Terminus-patched-unsigned.ipa
+          if-no-files-found: error
