@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct DemoApp: App {
+struct TerminusApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

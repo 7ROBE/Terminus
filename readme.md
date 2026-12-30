@@ -7,8 +7,9 @@ one persistent socket, so later reads and writes load no ANE models. Terminus
 has no runtime device-profile table or dependency on another kernel-access
 project. iOS 26.x and iOS 18.x are not susceptible to this bug.
 
-The repository also includes a demo that uses Terminus to demonstrate
-RemoteCall access to and interaction with SpringBoard.
+The Terminus app contains two actions. `KRW POC` initializes and verifies the
+kernel primitive. `REMOTECALL` initializes the same primitive and installs the
+SpringBoard overlay demonstration.
 
 ## Device support
 
@@ -83,10 +84,10 @@ from that address; `send` copies up to eight bytes to it. Writes are read
 back, with a restore attempt on failure. `krw_deinit` restores the queue,
 closes the sockets, and unlocks and unmaps the page.
 
-## Demo
+## RemoteCall
 
-`Demo` contains a SpringBoard remote-call demonstration built on
-Terminus. It installs an animated overlay that remains active after Demo exits.
+The app's RemoteCall action installs an animated SpringBoard overlay that
+remains active after Terminus exits.
 It resolves the process, task, thread, IPC and exception-action layout from the
 exact kernel and live kernel objects. The 42-bit path uses only the socket after
 initialization. Before exit, it calls XNU again with a null exception port and

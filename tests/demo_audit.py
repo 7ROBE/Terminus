@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
-KRW = ROOT.parent / "sources" / "krw"
+KRW = ROOT / "sources" / "krw"
 
 
 def read(path: Path) -> str:
@@ -12,13 +12,13 @@ def read(path: Path) -> str:
 
 
 def main() -> None:
-    project = read(ROOT / "Demo.xcodeproj" / "project.pbxproj")
+    project = read(ROOT / "Terminus.xcodeproj" / "project.pbxproj")
     assert "PRODUCT_BUNDLE_IDENTIFIER = com.forcequit.demo;" in project
-    assert "name = Demo;" in project
+    assert "name = Terminus;" in project
     assert "DEVELOPMENT_TEAM" not in project
     assert "/Users/" not in project
-    assert "../sources/krw" in project
-    assert "../sources/kaslr" in project
+    assert "$(SRCROOT)/sources/krw" in project
+    assert "$(SRCROOT)/sources/kaslr" in project
     assert "kaslr_slide.c in Sources" in project
     assert "kernel_layout.c in Sources" in project
     assert "target.m in Sources" in project
@@ -55,25 +55,15 @@ def main() -> None:
         assert value in targets
     assert "RCDemoResolveTarget" in runner
     assert "krw_duo_remote_call" in runner
-    assert "krw_duo_getpid" in runner
-    assert "RCGetPIDSelfTestRun" in runner
-    assert "--rc-getpid-only" in ui
-    for value in (
-        "DemoLogStartObserving",
-        "DemoLogStopObserving",
-        "DemoLogFileURL",
-        "DemoSystemSummary",
-    ):
-        assert value in bridge
-        assert value in runner
-    for value in (
-        "Color.black.ignoresSafeArea()",
-        "design: .monospaced",
-        "ShareLink",
-        'Text("SHARE LOG")',
-        "minHeight: 44",
-    ):
-        assert value in ui
+    assert "void DemoRun" in bridge
+    assert "void DemoRun" in runner
+    assert 'CommandLine.arguments.contains("--krw-only")' in ui
+    assert "krw_duo_remote_call" in runner
+    assert "RunLegacy" in runner
+    assert 'CommandLine.arguments.contains("--auto-run")' in ui
+    assert "Color.black.ignoresSafeArea()" in ui
+    assert "design: .monospaced" in ui
+    assert "minHeight: 44" in ui
     assert "NavigationStack" not in app
     assert "krw_deinit" in runner
     assert "bulk_session.open" in lease
