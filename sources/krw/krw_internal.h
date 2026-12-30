@@ -8,20 +8,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class KRWContext;
 
-// The selected pair implements the complete public byte-range primitive. The
-// context owns it until teardown. Each function accesses exactly `size` bytes
-// at the caller-supplied kernel address and preserves neighboring bytes.
-typedef BOOL (*KRWReadPrimitive)(KRWContext* context, uint64_t address, void* output, size_t size, NSError** error);
-typedef BOOL (*KRWWritePrimitive)(KRWContext* context, uint64_t address, const void* input, size_t size, NSError** error);
-
-// One complete public kernel-buffer implementation. Selection always replaces
-// both callbacks together, so a caller cannot observe a read from one carrier
-// and a write from another carrier.
-typedef struct {
-    KRWReadPrimitive read;
-    KRWWritePrimitive write;
-} KRWPrimitivePair;
-
 // Offsets are bytes from the derived 0x3000-byte kernel scratch range.
 // Read and exact-write code share these cells, so one definition keeps their
 // bounds checks and object layouts synchronized.
@@ -89,7 +75,6 @@ typedef struct {
     BOOL _maximumWriteLayoutReady;
     BOOL _exactWriteLayoutReady;
     KRWTarget _target;
-    KRWPrimitivePair _primitives;
     BOOL _exactScratchReady;
     BOOL _zeroRedirectScratchReady;
     KRWBulkSessionState _bulk;
@@ -122,7 +107,7 @@ typedef struct {
 - (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
 - (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 - (BOOL)beginBulkReadSessionWithError:(NSError**)error;
-- (void)selectRuntimePrimitives;
+- (BOOL)bulkReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
 - (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(KRWModelLoadResult* _Nullable* _Nullable)loadResult error:(NSError**)error;
 - (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value error:(NSError**)error;
 - (BOOL)zero64AtAddress:(uint64_t)address error:(NSError**)error;
@@ -135,18 +120,14 @@ typedef struct {
                    maxLoadResult:(KRWModelLoadResult* _Nullable* _Nullable)maxLoadResult
                            error:(NSError**)error;
 - (BOOL)prepareExactWriteScratchWithError:(NSError**)error;
-- (BOOL)supportsStableSocketCarrier;
 - (BOOL)isStableSocketCarrierActive;
 - (BOOL)openStableSocketCarrierWithError:(NSError**)error;
-- (void)markStableSocketCarrierANEStopped;
 - (BOOL)socketCarrierReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
 - (BOOL)socketCarrierWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 - (BOOL)socketCarrierStoreChunkAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 - (BOOL)closeStableSocketCarrierWithError:(NSError**)error;
 - (void)resetSocketCarrierState;
 - (BOOL)endBulkReadSessionWithError:(NSError**)error;
-- (BOOL)endBulkSessionIfActiveWithError:(NSError**)error;
-- (BOOL)isBulkReadSessionActive;
 - (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout error:(NSError**)error;
 
 @end

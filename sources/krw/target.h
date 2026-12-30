@@ -14,20 +14,13 @@ typedef struct {
     // A composed exact write clears one 8-byte target before the max store.
     // The caller must keep that target quiescent between both model loads.
     BOOL transientZeroWrite;
-    // The stable socket path is available only after the exact kernelcache
-    // resolver proves every global that its one-time setup reads.
-    BOOL socketCompatible;
     // Some confirmed carriers return a live program after their mapped store.
     BOOL acceptsCompletedLoad;
     uint64_t staticKernelBase;
     uint64_t imageSize;
-    uint64_t traceRingBase;
     uint64_t traceRingCounter;
     uint64_t scratchBase;
     uint64_t scratchSize;
-    uint64_t hostVMInfo64ControlBase;
-    uint64_t hostVMInfo64DataBase;
-    size_t hostVMInfo64Size;
     uint64_t socketPIDHashDescriptor;
     uint64_t socketApertureCountPointer;
     uint64_t socketApertureTablePointer;

@@ -120,10 +120,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     configured.hwxCPUSubtype = hwxCPUSubtype;
     configured.writeLowPlane = layout->writeLowPlane;
     configured.writeHighPlane = layout->writeHighPlane;
-    const uint64_t addressPrefix = layout->staticKernelBase >> 40;
-    configured.socketCompatible =
-        (addressPrefix == 0xffffff || addressPrefix == 0xfffffe) && layout->socketPIDHashDescriptor && layout->socketApertureCountPointer && layout->socketApertureTablePointer && layout->socketDebug;
-
     // The live ANE service supplies the subtype. The exact kernelcache
     // supplies the plane geometry. Together they select one sealed carrier
     // set; an absent switch result stops before any model reaches ANE.
@@ -189,13 +185,9 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
 
     configured.staticKernelBase = layout->staticKernelBase;
     configured.imageSize = layout->imageSize;
-    configured.traceRingBase = layout->traceRingBase;
     configured.traceRingCounter = layout->traceRingCounter;
     configured.scratchBase = layout->scratchBase;
     configured.scratchSize = layout->scratchSize;
-    configured.hostVMInfo64ControlBase = layout->hostVMInfo64ControlBase;
-    configured.hostVMInfo64DataBase = layout->hostVMInfo64DataBase;
-    configured.hostVMInfo64Size = (size_t)layout->hostVMInfo64Size;
     configured.socketPIDHashDescriptor = layout->socketPIDHashDescriptor;
     configured.socketApertureCountPointer = layout->socketApertureCountPointer;
     configured.socketApertureTablePointer = layout->socketApertureTablePointer;

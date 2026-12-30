@@ -40,19 +40,6 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
     return !__builtin_add_overflow(target->staticKernelBase, slide, &expectedBase) && slide && slide < 0x100000000ULL && !(slide & 0x3fff) && base == expectedBase;
 }
 
-@interface KRWContext (PrimitiveDispatch)
-- (BOOL)socketCarrierReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
-- (BOOL)socketCarrierWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
-@end
-
-static BOOL KRWSocketRead(KRWContext* context, uint64_t address, void* output, size_t size, NSError** error) {
-    return [context socketCarrierReadAtAddress:address output:output size:size error:error];
-}
-
-static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* input, size_t size, NSError** error) {
-    return [context socketCarrierWriteAtAddress:address input:input size:size error:error];
-}
-
 @interface KRWContext ()
 @property(nonatomic, readwrite) uint64_t slide;
 @property(nonatomic, readwrite) uint64_t runtimeKernelBase;
@@ -77,18 +64,7 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
 }
 
 - (BOOL)isPrimitiveActive {
-    return self.ready && _primitives.read && _primitives.write && [self isStableSocketCarrierActive];
-}
-
-- (void)selectRuntimePrimitives {
-    if ([self isStableSocketCarrierActive]) {
-        _primitives = (KRWPrimitivePair){
-            .read = KRWSocketRead,
-            .write = KRWSocketWrite,
-        };
-    } else {
-        _primitives = (KRWPrimitivePair){0};
-    }
+    return self.ready && [self isStableSocketCarrierActive];
 }
 
 - (uint64_t)reversibleScratchBase {
@@ -285,14 +261,8 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
     if (![self loadTemplates:error]) return NO;
 
     uint64_t scratch = 0;
-    uint64_t staticScratchEnd = 0;
-    if (__builtin_add_overflow(_target.scratchBase, slide, &scratch) || __builtin_add_overflow(_target.scratchBase, _target.scratchSize, &staticScratchEnd) || !KRWIsCanonicalKernelAddress(scratch) ||
-        _target.scratchSize < 0x3000) {
+    if (__builtin_add_overflow(_target.scratchBase, slide, &scratch) || !KRWIsCanonicalKernelAddress(scratch) || _target.scratchSize < 0x3000) {
         return [self fail:@"scratch address overflow" code:14 error:error];
-    }
-    uint64_t staticTop = _target.staticKernelBase + _target.imageSize;
-    if (_target.traceRingBase < _target.staticKernelBase || _target.traceRingBase + 0x18000 > staticTop || _target.scratchBase < _target.staticKernelBase || staticScratchEnd > staticTop) {
-        return [self fail:@"derived kernel addresses exceed measured BootKC" code:15 error:error];
     }
 
     NSError* transportError = nil;
@@ -325,13 +295,9 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
 #pragma mark - Primitive selection
 
 - (BOOL)activatePrimitiveWithError:(NSError**)error {
-    if (_primitives.read && _primitives.write) return YES;
+    if (self.primitiveActive) return YES;
     if (!self.ready) {
         return [self fail:@"primitive activation requires completed initialization" code:99 error:error];
-    }
-
-    if (![self supportsStableSocketCarrier]) {
-        return [self fail:@"target has no stable socket carrier" code:99 error:error];
     }
 
     NSError* carrierError = nil;
@@ -346,11 +312,10 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
                      code:99
                     error:error];
     }
-    [self markStableSocketCarrierANEStopped];
+    _socket.aneStopped = _socket.active;
     if (![self isStableSocketCarrierActive]) {
         return [self fail:@"socket primitive did not become active" code:99 error:error];
     }
-    [self selectRuntimePrimitives];
     [self emit:@"KRW carrier selected: socket"];
     return YES;
 }
@@ -358,33 +323,20 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
 #pragma mark - Selected buffer dispatch
 
 - (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error {
-    if (!_primitives.read) {
-        return [self fail:@"kernel read requested before activation" code:99 error:error];
-    }
-    return _primitives.read(self, address, output, size, error);
+    if (_bulk.active) return [self bulkReadAtAddress:address output:output size:size error:error];
+    return [self socketCarrierReadAtAddress:address output:output size:size error:error];
 }
 
 - (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error {
-    if (!_primitives.write) {
-        return [self fail:@"kernel write requested before activation" code:99 error:error];
-    }
-    return _primitives.write(self, address, input, size, error);
+    return [self socketCarrierWriteAtAddress:address input:input size:size error:error];
 }
 
 - (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
     return [_transport drainPendingUnloadsWithTimeout:timeout error:error];
 }
 
-- (BOOL)endBulkSessionIfActiveWithError:(NSError**)error {
-    // Socket setup can temporarily redirect both cache pointers. Restore them
-    // before ANE stops or any carrier-owned resources close.
-    return !_bulk.active || [self endBulkReadSessionWithError:error];
-}
-
 - (BOOL)teardownWithError:(NSError**)error {
-    if (![self endBulkSessionIfActiveWithError:error]) return NO;
     if (_socket.active && ![self closeStableSocketCarrierWithError:error]) return NO;
-    _primitives = (KRWPrimitivePair){0};
     return YES;
 }
 

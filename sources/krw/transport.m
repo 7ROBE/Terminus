@@ -73,8 +73,6 @@ static NSString* KRWModelOperationName(KRWModelOperation operation) {
             return @"max";
         case KRWModelOperationExactWrite:
             return @"exact";
-        case KRWModelOperationRead:
-            return @"read";
     }
     return nil;
 }
@@ -126,13 +124,6 @@ static BOOL KRWIsTransientResourceError(NSError* error) {
         cursor = [next isKindOfClass:NSError.class] ? next : nil;
     }
     return NO;
-}
-
-static BOOL KRWIsReadPostStoreReject(NSError* error) {
-    // Accept this reject only after the caller verifies and restores the relay.
-    return [error.domain isEqualToString:@"com.apple.appleneuralengine"] && error.code == 6 && [error.userInfo[@"_ANEErrorUnderlyingStatus"] isKindOfClass:NSNumber.class] &&
-           [error.userInfo[@"_ANEErrorUnderlyingStatus"] unsignedIntValue] == 2 && [error.userInfo[@"_ANEErrorLoadStage"] isKindOfClass:NSNumber.class] &&
-           [error.userInfo[@"_ANEErrorLoadStage"] unsignedIntValue] == 4;
 }
 
 static void KRWRemoveHeldObject(NSMutableArray* objects, id object) {
@@ -265,18 +256,11 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     NSUInteger _sequence;
     BOOL _useCloneTransport;
     BOOL _cloneDialectResolved;
-    BOOL _stopReadRetriesAfterObservedStore;
     BOOL _started;
 }
 @end
 
 @implementation KRWTransport
-
-- (void)setStopReadRetriesAfterObservedStore:(BOOL)enabled {
-    @synchronized(self) {
-        _stopReadRetriesAfterObservedStore = enabled;
-    }
-}
 
 - (BOOL)startForTarget:(const KRWTarget*)target error:(NSError**)error {
     @synchronized(self) {
@@ -473,7 +457,9 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     }
     if (failures != 0) {
         dispatch_semaphore_signal(_loadSlots);
-        if (error) *error = KRWTransportError(12, [NSString stringWithFormat:@"ANE load admission found %lu failed unloads%@%@", (unsigned long)failures, lastFailure.length ? @": " : @"", lastFailure ?: @""]);
+        if (error)
+            *error =
+                KRWTransportError(12, [NSString stringWithFormat:@"ANE load admission found %lu failed unloads%@%@", (unsigned long)failures, lastFailure.length ? @": " : @"", lastFailure ?: @""]);
         return NO;
     }
     return YES;
@@ -638,7 +624,6 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     }
 
     NSLock* admissionLock = nil;
-    BOOL stopAfterObservedRead = NO;
     @synchronized(self) {
         if (!_started) {
             if (error) {
@@ -647,7 +632,6 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             return nil;
         }
         admissionLock = _loadAdmissionLock;
-        stopAfterObservedRead = _stopReadRetriesAfterObservedStore && operation == KRWModelOperationRead;
     }
     if (!admissionLock) {
         if (error) *error = KRWTransportError(10, @"ANE load admission lock is unavailable");
@@ -656,13 +640,6 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     [admissionLock lock];
     __block BOOL slotHeld = NO;
     @try {
-        /* During socket setup, the read carrier can exhaust its retries if
-         * earlier setup stores are still unloading. Drain them before this
-         * read. Other load paths keep their normal admission policy. */
-        if (stopAfterObservedRead) {
-            BOOL drained = [self drainPendingUnloadsWithTimeout:KRWLoadAdmissionTimeout error:error];
-            if (!drained) return nil;
-        }
         if (![self waitForLoadCapacityWithTimeout:KRWLoadAdmissionTimeout error:error]) return nil;
         slotHeld = YES;
         @synchronized(self) {
@@ -714,12 +691,6 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
                     loaded = ((BOOL (*)(id, SEL, id, id, unsigned int, NSError**))objc_msgSend)(_client, _loadSelector, model, options, _qos, &loadError);
                 } @catch (NSException* exception) {
                     caught = exception;
-                }
-                // Socket setup accepts this failure only after its own
-                // copyout and exact relay-restore checks. A second ANE load
-                // cannot improve a store that already reached the relay.
-                if (stopAfterObservedRead && KRWIsReadPostStoreReject(loadError)) {
-                    break;
                 }
                 if (loaded || caught || !KRWIsTransientResourceError(loadError) || attempt == KRWLoadRetryLimit) {
                     break;

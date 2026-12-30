@@ -102,11 +102,6 @@ typedef struct {
     _socket.fds[1] = -1;
 }
 
-- (BOOL)supportsStableSocketCarrier {
-    return _target.hwxCPUSubtype != 0 && _target.socketCompatible && _target.socketPIDHashDescriptor != 0 && _target.socketApertureCountPointer != 0 && _target.socketApertureTablePointer != 0 &&
-           _target.socketDebug != 0;
-}
-
 - (BOOL)isStableSocketCarrierActive {
     return _socket.active && _socket.aneStopped && !_socket.faulted && !_socket.queueRestored;
 }
@@ -121,18 +116,10 @@ typedef struct {
     return [self installStableSocketCarrierWithError:error];
 }
 
-- (void)markStableSocketCarrierANEStopped {
-    _socket.aneStopped = _socket.active;
-}
-
 - (BOOL)installStableSocketCarrierWithError:(NSError**)error {
-    if (!self.ready || ![self supportsStableSocketCarrier]) {
+    if (!self.ready || !_target.hwxCPUSubtype || !_target.socketPIDHashDescriptor || !_target.socketApertureCountPointer || !_target.socketApertureTablePointer || !_target.socketDebug) {
         return [self fail:@"socket carrier requires a verified derived layout" code:89 error:error];
     }
-
-    // Socket setup uses many model loads per eight-byte kernel read. Stop a
-    // read retry after its mapped store is visible to bound that setup work.
-    [_transport setStopReadRetriesAfterObservedStore:YES];
 
     const uint64_t pageMask = kSocketPageSize - 1;
     const uint32_t vaBits = (_target.staticKernelBase >> 40) == UINT64_C(0xffffff) ? 39 : 42;
@@ -185,7 +172,7 @@ typedef struct {
         do {
             NSError* sessionError = nil;
             BOOL sessionStarted = [self beginBulkReadSessionWithError:&sessionError];
-            setupReadSessionOpen = [self isBulkReadSessionActive];
+            setupReadSessionOpen = _bulk.active;
             if (!sessionStarted) {
                 failure = [NSString stringWithFormat:@"socket setup read session failed: %@", sessionError.localizedDescription ?: @"unknown"];
                 break;
@@ -640,7 +627,6 @@ typedef struct {
                 failure = failure ?: @"socket carrier cleanup retained resources";
             }
         }
-        [_transport setStopReadRetriesAfterObservedStore:NO];
     }
     if (!passed || !_socket.active || !scratchRestored) {
         return [self fail:failure ?: @"stable socket carrier setup failed" code:89 error:error];

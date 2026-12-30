@@ -25,7 +25,7 @@ static BOOL KRWAPICleanupContext(NSString** details) {
     if (!gContext) return YES;
 
     NSError* bulkError = nil;
-    if (![gContext endBulkSessionIfActiveWithError:&bulkError]) {
+    if (![gContext endBulkReadSessionWithError:&bulkError]) {
         if (details) {
             *details = [NSString stringWithFormat:@"bulk: %@", bulkError.localizedDescription ?: @"restore failed"];
         }

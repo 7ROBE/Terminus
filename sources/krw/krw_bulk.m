@@ -72,17 +72,9 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
 - (BOOL)performBulkReadSessionTeardownWithError:(NSError**)error;
 @end
 
-static BOOL KRWBulkRead(KRWContext* context, uint64_t address, void* output, size_t size, NSError** error) {
-    return [context bulkReadAtAddress:address output:output size:size error:error];
-}
-
 @implementation KRWContext (BulkSession)
 
 #pragma mark - Acknowledged bulk cache session
-
-- (BOOL)isBulkReadSessionActive {
-    return _bulk.active;
-}
 
 - (BOOL)beginBulkReadSessionWithError:(NSError**)error {
     if (_bulk.active) {
@@ -243,9 +235,6 @@ static BOOL KRWBulkRead(KRWContext* context, uint64_t address, void* output, siz
 
     // Socket setup uses this temporary reader before public KRW is active.
     // All setup stores call the sealed ANE word writers directly.
-    _primitives = (KRWPrimitivePair){
-        .read = KRWBulkRead,
-    };
     return YES;
 }
 
@@ -403,7 +392,6 @@ static BOOL KRWBulkRead(KRWContext* context, uint64_t address, void* output, siz
         _bulk.ackReady = NO;
         _bulk.pointerUncertain = NO;
         _bulk.ackPointerUncertain = NO;
-        [self selectRuntimePrimitives];
         if (!directRestore) {
             return [self fail:[NSString stringWithFormat:@"bulk partial-session restore failed: %@", directError.localizedDescription ?: @"unknown"] code:86 error:error];
         }
@@ -417,7 +405,6 @@ static BOOL KRWBulkRead(KRWContext* context, uint64_t address, void* output, siz
         _bulk.active = NO;
         _bulk.ackReady = NO;
     }
-    [self selectRuntimePrimitives];
     return result;
 }
 
