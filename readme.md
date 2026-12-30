@@ -91,11 +91,11 @@ closes the sockets, and unlocks and unmaps the page.
 ## RemoteCall
 
 The app's RemoteCall action calls `getpid` inside SpringBoard and checks the
-returned process ID. It then creates an indigo SpringBoard window as a visible
-proof. The window remains active after Terminus exits. Both address modes use
-only the socket after initialization. Before exit, Terminus calls XNU with a
-null exception port and verifies that every selected action entry has a zero
-port.
+returned process ID. It then creates an indigo SpringBoard window with a
+bouncing Terminus icon as a visible proof. The window remains active after
+Terminus exits. Both address modes use only the socket after initialization.
+Before exit, Terminus calls XNU with a null exception port and verifies that
+every selected action entry has a zero port.
 
 An iPhone 11 Pro Max (`iPhone12,5`) on `24B156` returned SpringBoard PID 37,
 created the indigo window, restored the original thread state, stopped KRW,
