@@ -182,49 +182,16 @@ static BOOL RCResolveProc(const RCDemoLayout *layout, pid_t wanted,
         @"PID %d is absent from its kernel hash bucket", wanted]);
 }
 
-static BOOL RCResolveProcName(const RCDemoLayout *layout, const char *wanted,
-                              uint64_t *procOut, pid_t *pidOut,
-                              NSString **error)
+static BOOL RCProcNameMatches(
+    const RCDemoLayout *layout, uint64_t proc, const char *wanted)
 {
     size_t length = wanted ? strlen(wanted) : 0;
-    uint64_t table = 0;
-    uint32_t mask = 0;
-    if (!length || length >= 32 || !procOut || !pidOut) {
-        return RCFail(error, @"invalid process-name lookup");
-    }
-    if (!RCPIDHashTable(layout, &table, &mask, error)) return NO;
-    for (uint32_t bucket = 0; bucket <= mask; ++bucket) {
-        uint64_t rawLink = 0;
-        if (!RCRead(table + (uint64_t)bucket * sizeof(uint64_t),
-                    &rawLink, sizeof(rawLink))) {
-            return RCFail(error, @"could not read a PID-hash bucket");
-        }
-        for (unsigned chain = 0; chain < 24 && rawLink; ++chain) {
-            uint64_t link = RCPointerForAccess(
-                rawLink, layout->kernel_va_bits);
-            if (!RCKernelPointer(link, layout->kernel_va_bits) ||
-                link < layout->proc_pid_hash_link) break;
-            uint64_t proc = link - layout->proc_pid_hash_link;
-            char name[32] = {0};
-            uint32_t pid = 0;
-            if (!RCRead(proc + layout->proc_name, name, length + 1) ||
-                !RCRead(proc + layout->proc_pid, &pid, sizeof(pid))) {
-                return RCFail(error, @"could not validate a PID-hash entry");
-            }
-            if (pid > 1 && memcmp(name, wanted, length + 1) == 0) {
-                *procOut = proc;
-                *pidOut = (pid_t)pid;
-                return YES;
-            }
-            if (!RCRead(link, &rawLink, sizeof(rawLink))) {
-                return RCFail(error, @"could not follow a PID-hash chain");
-            }
-        }
-    }
-    return RCFail(error, [NSString stringWithFormat:
-        @"process %s is absent from the kernel PID hash", wanted]);
+    char observed[32] = {0};
+    return length > 0 && length < sizeof(observed) &&
+        RCKernelPointer(proc, layout->kernel_va_bits) &&
+        RCRead(proc + layout->proc_name, observed, length + 1) &&
+        memcmp(observed, wanted, length + 1) == 0;
 }
-
 static BOOL RCResolveTask(
     const RCDemoLayout *layout, uint64_t proc,
     uint64_t *taskOut, NSString **error)
@@ -412,14 +379,25 @@ BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t *task,
     return RCResolveTask(&gLayout, proc, task, error);
 }
 
+static BOOL RCPIDNameMatches(pid_t pid, const char *name)
+{
+    char processName[64] = {0};
+    if (proc_name(pid, processName, sizeof(processName)) > 0 &&
+        strcmp(processName, name) == 0) {
+        return YES;
+    }
+    uint64_t proc = 0;
+    return gLayoutReady && RCResolveProc(&gLayout, pid, &proc, NULL) &&
+        RCProcNameMatches(&gLayout, proc, name);
+}
+
 pid_t RCDemoPIDForName(const char *name)
 {
     if (!name || !*name) return -1;
     BOOL springBoard = strcmp(name, "SpringBoard") == 0;
     if (springBoard && gSpringBoardPID > 1) {
-        char cachedName[64] = {0};
-        if (proc_name(gSpringBoardPID, cachedName, sizeof(cachedName)) > 0 &&
-            strcmp(cachedName, name) == 0) return gSpringBoardPID;
+        if (RCPIDNameMatches(gSpringBoardPID, name))
+            return gSpringBoardPID;
         gSpringBoardPID = -1;
     }
     int bytes = proc_listpids(RCProcAllPIDs, 0, NULL, 0);
@@ -432,10 +410,7 @@ pid_t RCDemoPIDForName(const char *name)
             size_t count = (size_t)bytes / sizeof(*pids);
             for (size_t index = 0; index < count; ++index) {
                 if (pids[index] <= 1) continue;
-                char processName[64] = {0};
-                if (proc_name(pids[index], processName,
-                              sizeof(processName)) > 0 &&
-                    strcmp(processName, name) == 0) {
+                if (RCPIDNameMatches(pids[index], name)) {
                     if (springBoard) gSpringBoardPID = pids[index];
                     return pids[index];
                 }
@@ -443,15 +418,14 @@ pid_t RCDemoPIDForName(const char *name)
         }
     }
 
-    // iOS can filter SpringBoard from libproc immediately after a reboot.
-    // The selected profile supplies p_name, and this read-only fallback walks
-    // the same live PID hash already used for PID-to-proc resolution.
-    uint64_t proc = 0;
-    pid_t pid = -1;
-    if (gLayoutReady &&
-        RCResolveProcName(&gLayout, name, &proc, &pid, NULL)) {
-        if (springBoard) gSpringBoardPID = pid;
-        return pid;
+    // SpringBoard normally has a low PID after boot. If libproc omitted it,
+    // probe only this bounded range through the exact PID hash.
+    if (gLayoutReady) {
+        for (pid_t pid = 2; pid <= 4096; ++pid) {
+            if (!RCPIDNameMatches(pid, name)) continue;
+            if (springBoard) gSpringBoardPID = pid;
+            return pid;
+        }
     }
     return -1;
 }
