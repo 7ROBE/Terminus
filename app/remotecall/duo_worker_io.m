@@ -275,7 +275,7 @@ static BOOL RCIOWorkerFindTROStackSignature(uint64_t savedState, uint64_t kernel
 static int RCIOWorkerRestorePostWake(const RCDuoTROPostWakePlan* postWake) {
     int finalStatus = KRWStatusOK;
     for (unsigned i = 0; i < 2; ++i) {
-        int status = krw_kwrite64_exact(postWake->restoreAddress[i], postWake->restoreValue[i]);
+        int status = krw_kwrite64(postWake->restoreAddress[i], postWake->restoreValue[i]);
         if (status != KRWStatusOK && finalStatus == KRWStatusOK) finalStatus = status;
     }
     int quiesceStatus = krw_transport_quiesce(180000);
@@ -284,7 +284,7 @@ static int RCIOWorkerRestorePostWake(const RCDuoTROPostWakePlan* postWake) {
 }
 
 static int RCIOWorkerCompleteWord(uint64_t address, uint64_t value) {
-    return krw_kwrite64_exact(address, value);
+    return krw_kwrite64(address, value);
 }
 
 static void* RCIOWorkerTROScript(void* rawState) {
@@ -326,7 +326,7 @@ static void* RCIOWorkerTROScript(void* rawState) {
     // Wait for Start so the resumed helper has published its kernel stack.
     if (RCIOWaitForCommand(state, 30000) != RCIOCommandStart) {
         fprintf(stderr, "RC DUO WORKER_IO script_start=TIMEOUT\n");
-        int restoreStatus = krw_kwrite64_exact(plan.dummyMutex, 0);
+        int restoreStatus = krw_kwrite64(plan.dummyMutex, 0);
         int drainStatus = krw_transport_quiesce(180000);
         (void)restoreStatus;
         if (drainStatus == KRWStatusOK) result.flags |= RCDuoTROResultQuiesced;
@@ -360,7 +360,7 @@ static void* RCIOWorkerTROScript(void* rawState) {
     }
     result.phase = 4;
     result.flags |= RCDuoTROResultRetargetAttempted;
-    status = krw_kwrite64_exact(result.troSlot, plan.targetTro);
+    status = krw_kwrite64(result.troSlot, plan.targetTro);
     if (status != KRWStatusOK) goto release_mutex;
     result.flags |= RCDuoTROResultRetargeted;
 
@@ -372,7 +372,7 @@ static void* RCIOWorkerTROScript(void* rawState) {
      * to land, the later helper/guard proof fails closed without dispatching a
      * target PC. */
     result.phase = 6;
-    status = krw_kwrite64_exact(plan.dummyMutex, UINT64_C(0x0000000040000000));
+    status = krw_kwrite64(plan.dummyMutex, UINT64_C(0x0000000040000000));
     if (status != KRWStatusOK) goto complete;
     result.flags |= RCDuoTROResultOwnerless;
     result.phase = 7;
@@ -398,7 +398,7 @@ release_mutex:
     }
     if (((uint32_t)mutexWord & UINT32_C(0x0fffffff)) != plan.ownerCtid || ((uint32_t)mutexWord & UINT32_C(0xf0000000)) != UINT32_C(0x40000000) || (mutexWord >> 32) != 0) goto complete;
     result.phase = 6;
-    status = krw_kwrite64_exact(plan.dummyMutex, UINT64_C(0x0000000040000000));
+    status = krw_kwrite64(plan.dummyMutex, UINT64_C(0x0000000040000000));
     if (status != KRWStatusOK) goto complete;
     // The read may see the ownerless word or the zero consumed by its waiter.
     if (!RCIOWorkerRead64(plan.dummyMutex, &result.mutexReadback) || (result.mutexReadback != UINT64_C(0x0000000040000000) && result.mutexReadback != 0)) goto complete;

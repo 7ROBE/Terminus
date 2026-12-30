@@ -144,14 +144,14 @@ int krw_kreadbuf(uint64_t address, void* output, size_t size) {
     }
 }
 
-int krw_kwritebuf(uint64_t address, const void* input, size_t size) {
+int krw_kwrite64(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
-        int status = KRWAPIValidateBuffer(address, input, size, @"kwritebuf");
-        if (status != KRWStatusOK || size == 0) return status;
+        int status = KRWAPIValidateBuffer(address, &value, sizeof(value), @"kwrite64");
+        if (status != KRWStatusOK || (address & 7)) return status != KRWStatusOK ? status : KRWAPISetError(KRWStatusInvalidArgument, @"kwrite64 address is not aligned");
 
         NSError* error = nil;
-        if (![gContext writeAtAddress:address input:input size:size error:&error]) {
-            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwritebuf %@ failed: %@", KRWHex64(address), error.localizedDescription ?: @"unknown error"]);
+        if (![gContext writeAtAddress:address input:&value size:sizeof(value) error:&error]) {
+            return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwrite64 %@ failed: %@", KRWHex64(address), error.localizedDescription ?: @"unknown error"]);
         }
         KRWAPIClearError();
         return KRWStatusOK;

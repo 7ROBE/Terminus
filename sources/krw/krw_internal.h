@@ -87,7 +87,7 @@ typedef struct {
 @end
 
 // Methods used by the serialized C API. They stay out of krw.h so callers
-// cannot accidentally bypass krw_init/krw_kreadbuf/krw_kwritebuf locking.
+// cannot accidentally bypass the serialized public API.
 @interface KRWContext (InternalAPI)
 
 @property(nonatomic, readwrite, getter=isReady) BOOL ready;

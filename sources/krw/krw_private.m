@@ -47,10 +47,6 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
     }
 }
 
-int krw_kwrite64_exact(uint64_t address, uint64_t value) {
-    return krw_kwritebuf(address, &value, sizeof(value));
-}
-
 int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
         KRWContext* context = KRWAPIContext();

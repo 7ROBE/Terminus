@@ -183,7 +183,7 @@ static BOOL RCRead32(uint64_t address, uint32_t* value, NSError** error, NSStrin
 }
 
 static BOOL RCWrite64(uint64_t address, uint64_t value, NSError** error, NSString* label) {
-    if (krw_kwrite64_exact(address, value) == KRWStatusOK) return YES;
+    if (krw_kwrite64(address, value) == KRWStatusOK) return YES;
     if (error) *error = RCError(72, [NSString stringWithFormat:@"%@ write at 0x%016llx failed: %@", label, address, krw_last_error()]);
     return NO;
 }

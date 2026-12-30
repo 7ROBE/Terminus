@@ -39,10 +39,8 @@ FOUNDATION_EXPORT int krw_deinit(void);
 /// kernel pages. A zero-byte request succeeds without accessing either range.
 FOUNDATION_EXPORT int krw_kreadbuf(uint64_t kaddr, void* output, size_t size);
 
-/// Copies `size` bytes from the caller-owned `input` buffer to mapped kernel
-/// virtual address `kaddr`. The range can be unaligned and can cross kernel
-/// pages. Terminus preserves bytes outside the requested range.
-FOUNDATION_EXPORT int krw_kwritebuf(uint64_t kaddr, const void* input, size_t size);
+/// Stores one aligned 64-bit word and verifies it by readback.
+FOUNDATION_EXPORT int krw_kwrite64(uint64_t kaddr, uint64_t value);
 
 FOUNDATION_EXPORT BOOL krw_is_ready(void);
 FOUNDATION_EXPORT KRWInfo krw_info(void);

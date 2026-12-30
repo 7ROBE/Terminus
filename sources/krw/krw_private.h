@@ -2,7 +2,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-FOUNDATION_EXPORT int krw_kwrite64_exact(uint64_t kaddr, uint64_t value);
 /// Stores one aligned 8-byte word through the active socket without reading
 /// it back. The caller must own the target lifetime and any later proof. This
 /// is for fields such as AST bits that the kernel can consume immediately.
