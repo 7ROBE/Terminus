@@ -12,51 +12,32 @@ static void DemoLog(NSString* line) {
     NSLog(@"[Demo] %@", line);
 }
 
-static BOOL RunDuo(void) {
+static BOOL RunRemoteCall(RCDemoTarget target) {
+    if (target == RCDemoTargetLegacy) {
+        int status = rc_run();
+        if (status) DemoLog([NSString stringWithFormat:@"RemoteCall failed: %d", status]);
+        return status == 0;
+    }
+
     RCDuoWorkerIO io = {0};
     NSError* error = nil;
     BOOL attached = RCDuoWorkerIOConnect(&io, &error) && krw_duo_attach_worker_io(&io, &error);
-    BOOL passed = attached && krw_duo_remote_call(
-                                  ^(NSString* line) {
-                                    DemoLog(line);
-                                  },
-                                  &error);
-
+    BOOL passed = attached && krw_duo_remote_call(^(NSString* line) {
+      DemoLog(line);
+    }, &error);
     if (attached) krw_duo_detach_worker_io();
     if (io.state && !krw_duo_worker_io_quarantined()) {
         krw_transport_quiesce(180000);
         RCDuoWorkerIOClose(&io);
     }
-    if (!passed) {
-        DemoLog([NSString stringWithFormat:@"Duo RemoteCall failed: %@", error.localizedDescription ?: @"unknown error"]);
-    }
+    if (!passed) DemoLog([NSString stringWithFormat:@"Duo RemoteCall failed: %@", error.localizedDescription ?: @"unknown error"]);
     return passed;
-}
-
-static BOOL RunLegacy(void) {
-    const RCDemoLayout* layout = RCDemoCurrentLayout();
-    if (!layout || layout->target != RCDemoTargetLegacy) {
-        DemoLog(@"legacy RemoteCall layout is unavailable");
-        return NO;
-    }
-
-    int status = rc_run();
-    if (status != 0) {
-        DemoLog([NSString stringWithFormat:@"RemoteCall failed: %d", status]);
-        return NO;
-    }
-    return YES;
 }
 
 void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
     void (^finish)(BOOL) = [completion copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      /* The app supplies only the run request. krw_init derives live kernel
-       * addresses, then RCDemoResolveTarget proves the current object layout.
-       * A 39-bit target uses the legacy backend and a 42-bit target uses Duo.
-       * Each backend must restore its temporary state before krw_deinit
-       * restores the socket carrier. Closing an unsafe carrier can panic the
-       * device, so an unsafe backend retains the session and requires reboot. */
+      // The app chooses only the mode. KRW derives and validates every live address.
       int status = krw_init(^(NSString* line) {
         DemoLog(line);
       });
@@ -105,7 +86,8 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL)) {
       DemoLog([NSString stringWithFormat:@"SpringBoard pid=%d", springBoardPID]);
 
       BOOL duo = target == RCDemoTargetDuo;
-      BOOL passed = duo ? RunDuo() : RunLegacy();
+      BOOL passed = RunRemoteCall(target);
+      // An unsafe backend still owns live kernel state. Keep it intact until reboot.
       if ((duo && krw_duo_worker_io_quarantined()) || (!duo && rc_session_unsafe())) {
           DemoLog(@"RemoteCall retained unsafe kernel state; reboot required");
           passed = NO;

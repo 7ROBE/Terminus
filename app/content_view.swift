@@ -3,9 +3,7 @@ import UIKit
 
 @main
 struct TerminusApp: App {
-    var body: some Scene {
-        WindowGroup { ContentView() }
-    }
+    var body: some Scene { WindowGroup { ContentView() } }
 }
 
 struct ContentView: View {
@@ -15,17 +13,10 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-
             VStack(spacing: 20) {
-                Text("Terminus")
-                    .font(.system(size: 28, weight: .bold, design: .monospaced))
-
-                Text("Kernel read/write + RemoteCall")
-                    .font(.system(size: 13, design: .monospaced))
-
-                Text(status)
-                    .font(.system(size: 13, design: .monospaced))
-
+                Text("Terminus").font(.system(size: 28, weight: .bold, design: .monospaced))
+                Text("Kernel read/write + RemoteCall").font(.system(size: 13, design: .monospaced))
+                Text(status).font(.system(size: 13, design: .monospaced))
                 runButton("KRW POC") { run(remoteCall: false) }
                 runButton("REMOTECALL") { run(remoteCall: true) }
             }
@@ -34,13 +25,12 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
-            if CommandLine.arguments.contains("--krw-only") {
-                run(remoteCall: false)
-            } else if CommandLine.arguments.contains("--auto-run") {
-                run(remoteCall: true)
-            }
+            if automatic("--krw-only") { run(remoteCall: false) }
+            else if automatic("--auto-run") { run(remoteCall: true) }
         }
     }
+
+    private func automatic(_ argument: String) -> Bool { CommandLine.arguments.contains(argument) }
 
     private func runButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
@@ -63,28 +53,14 @@ struct ContentView: View {
                 running = false
                 status = success ? (remoteCall ? "REMOTECALL COMPLETE" : "KRW PASS") : "FAILED"
                 UIApplication.shared.isIdleTimerDisabled = false
+                let automaticRun = automatic("--auto-run") || automatic("--krw-only")
+                if !success { if automaticRun { exit(1) }; return }
+                if !remoteCall { if automatic("--krw-only") { exit(0) }; return }
 
-                if !success {
-                    if CommandLine.arguments.contains("--auto-run") || CommandLine.arguments.contains("--krw-only") {
-                        exit(1)
-                    }
-                    return
-                }
-
-                if !remoteCall {
-                    if CommandLine.arguments.contains("--krw-only") {
-                        exit(0)
-                    }
-                    return
-                }
-
-                // RemoteCall installs the overlay in SpringBoard. Exit only
-                // after cleanup so the overlay remains visible.
+                // The overlay belongs to SpringBoard, so it remains after this app exits.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     UIApplication.shared.perform(NSSelectorFromString("suspend"))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        exit(0)
-                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exit(0) }
                 }
             }
         }
