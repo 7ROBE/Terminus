@@ -115,6 +115,13 @@ BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO* io, NSError** error) {
 
 BOOL RCDuoWorkerIOTROBegin(RCDuoWorkerIO* io, const RCDuoTROPlan* plan, NSError** error) {
     RCIOState* state = io ? io->state : NULL;
+    // A null-port rotation needs a second script. Join the prior script only
+    // after its command flags prove that no trigger or restore remains.
+    if (state && state->threadCreated && !io->pendingScript && !io->postWakeScript) {
+        pthread_join(state->thread, NULL);
+        memset(state, 0, sizeof(*state));
+        state->status = KRWStatusInvalidArgument;
+    }
     if (!state || io->pendingScript || io->postWakeScript || !plan || plan->reserved || state->threadCreated) {
         if (error) *error = RCIOError(10, @"invalid TRO worker start");
         return NO;
