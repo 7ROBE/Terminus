@@ -26,7 +26,7 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 
 - (BOOL)startForTarget:(const KRWTarget*)target error:(NSError**)error;
 - (nullable KRWModelLoadResult*)loadModelData:(NSData*)data operation:(KRWModelOperation)operation error:(NSError**)error;
-- (BOOL)acknowledgeObservedLoadResult:(KRWModelLoadResult*)result error:(NSError**)error;
+- (void)acknowledgeObservedLoadResult:(KRWModelLoadResult*)result;
 - (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout error:(NSError**)error;
 
 @end

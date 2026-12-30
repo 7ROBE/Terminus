@@ -204,7 +204,7 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     // Every result already owns a delayed unload. Queue an immediate unload
     // after the mapped store is visible. If this request fails, the delayed
     // unload remains responsible for releasing the model.
-    [_transport acknowledgeObservedLoadResult:result error:nil];
+    [_transport acknowledgeObservedLoadResult:result];
 }
 
 - (BOOL)setBulkReadDataPointer:(uint64_t)value forceExact:(BOOL)forceExact error:(NSError**)error {

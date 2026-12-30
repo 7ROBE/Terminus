@@ -82,8 +82,6 @@ static NSString* KRWModelOperationName(KRWModelOperation operation) {
 @property(nonatomic, strong) NSDictionary* options;
 @property(nonatomic, strong) NSData* data;
 @property(nonatomic, strong) NSURL* url;
-@property(nonatomic) NSUInteger sequence;
-@property(nonatomic) KRWModelOperation operation;
 @property(nonatomic) BOOL claimed;
 @end
 
@@ -98,30 +96,17 @@ static NSString* KRWModelOperationName(KRWModelOperation operation) {
 @end
 
 static NSString* KRWErrorChain(NSError* error) {
-    if (!error) return @"none";
-    NSMutableArray<NSString*>* parts = [NSMutableArray array];
-    NSMutableSet<NSValue*>* seen = [NSMutableSet set];
-    NSError* cursor = error;
-    while (cursor && ![seen containsObject:[NSValue valueWithNonretainedObject:cursor]]) {
-        [seen addObject:[NSValue valueWithNonretainedObject:cursor]];
-        [parts addObject:[NSString stringWithFormat:@"%@:%ld %@", cursor.domain, (long)cursor.code, cursor.localizedDescription ?: @"no-description"]];
-        id next = cursor.userInfo[NSUnderlyingErrorKey];
-        cursor = [next isKindOfClass:NSError.class] ? next : nil;
-    }
-    return [parts componentsJoinedByString:@" -> "];
+    return error ? [NSString stringWithFormat:@"%@:%ld %@", error.domain, (long)error.code, error.localizedDescription] : @"none";
 }
 
 static BOOL KRWIsTransientResourceError(NSError* error) {
-    NSMutableSet<NSValue*>* seen = [NSMutableSet set];
-    NSError* cursor = error;
-    while (cursor && ![seen containsObject:[NSValue valueWithNonretainedObject:cursor]]) {
-        [seen addObject:[NSValue valueWithNonretainedObject:cursor]];
+    for (unsigned depth = 0; error && depth < 4; ++depth) {
+        NSError* cursor = error;
         if ([cursor.domain isEqualToString:@"com.apple.appleneuralengine"] && (cursor.code == 54 || cursor.code == 6)) {
-            // Both codes report temporary program-slot exhaustion.
             return YES;
         }
         id next = cursor.userInfo[NSUnderlyingErrorKey];
-        cursor = [next isKindOfClass:NSError.class] ? next : nil;
+        error = [next isKindOfClass:NSError.class] ? next : nil;
     }
     return NO;
 }
@@ -359,13 +344,11 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
                     KRWRemoveHeldObject(_heldObjects, ticket.data);
                     [[NSFileManager defaultManager] removeItemAtURL:ticket.url error:nil];
                 } else {
-                    failure = [NSString stringWithFormat:@"unload seq=%lu operation=%@ left handle %llu (%@)", (unsigned long)ticket.sequence, KRWModelOperationName(ticket.operation), handleAfter,
-                                                         KRWErrorChain(unloadError)];
+                    failure = [NSString stringWithFormat:@"ANE unload left handle %llu (%@)", handleAfter, KRWErrorChain(unloadError)];
                 }
             }
         } @catch (NSException* exception) {
-            failure = [NSString
-                stringWithFormat:@"unload seq=%lu operation=%@ raised %@", (unsigned long)ticket.sequence, KRWModelOperationName(ticket.operation), exception.description ?: @"unknown exception"];
+            failure = [NSString stringWithFormat:@"ANE unload raised %@", exception.description ?: @"unknown exception"];
         } @finally {
             @synchronized(self) {
                 if (failure.length) {
@@ -379,18 +362,16 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     }
 }
 
-- (KRWModelUnloadTicket*)scheduleUnloadModel:(id)model options:(NSDictionary*)options data:(NSData*)data url:(NSURL*)url sequence:(NSUInteger)sequence operation:(KRWModelOperation)operation {
+- (KRWModelUnloadTicket*)scheduleUnloadModel:(id)model options:(NSDictionary*)options data:(NSData*)data url:(NSURL*)url {
     KRWModelUnloadTicket* ticket = [KRWModelUnloadTicket new];
     ticket.model = model;
     ticket.options = options;
     ticket.data = data;
     ticket.url = url;
-    ticket.sequence = sequence;
-    ticket.operation = operation;
 
     // Unobserved callers keep the conservative, device-bounded fallback.
     // A caller that has synchronously observed its exact mapped store may ask
-    // for immediate teardown through acknowledgeObservedLoadResult:error:.
+    // for immediate teardown through acknowledgeObservedLoadResult:.
     dispatch_group_enter(_unloadGroup);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, KRWUnloadDelayNS), _cleanupQueue, ^{
       [self performUnloadTicket:ticket];
@@ -398,21 +379,13 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     return ticket;
 }
 
-- (BOOL)acknowledgeObservedLoadResult:(KRWModelLoadResult*)result error:(NSError**)error {
-    if (!result) {
-        if (error) *error = KRWTransportError(13, @"cannot acknowledge a missing ANE load result");
-        return NO;
-    }
-    if (result.programHandle == 0) return YES;
+- (void)acknowledgeObservedLoadResult:(KRWModelLoadResult*)result {
+    if (!result || !result.programHandle) return;
     KRWModelUnloadTicket* ticket = result.unloadTicket;
-    if (!ticket) {
-        if (error) *error = KRWTransportError(13, @"loaded ANE result has no unload ticket");
-        return NO;
-    }
+    if (!ticket) return;
     dispatch_async(_cleanupQueue, ^{
       [self performUnloadTicket:ticket];
     });
-    return YES;
 }
 
 - (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
@@ -606,7 +579,7 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
 
     NSArray* loadObjects = @[ packageURL, model, options, data ];
     if (programHandle != 0) {
-        result.unloadTicket = [self scheduleUnloadModel:model options:options data:data url:packageURL sequence:sequence operation:operation];
+        result.unloadTicket = [self scheduleUnloadModel:model options:options data:data url:packageURL];
     } else {
         for (id object in loadObjects) {
             KRWRemoveHeldObject(_heldObjects, object);
@@ -713,7 +686,7 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             }
             NSArray* loadObjects = @[ url, model, options, data ];
             if (result.programHandle != 0) {
-                result.unloadTicket = [self scheduleUnloadModel:model options:options data:data url:url sequence:_sequence operation:operation];
+                result.unloadTicket = [self scheduleUnloadModel:model options:options data:data url:url];
                 slotHeld = NO;
             } else {
                 for (id object in loadObjects) {
