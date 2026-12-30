@@ -851,9 +851,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     addressSpace.localSharedCacheSlide = selfSharedCacheSlide;
     addressSpace.targetSharedCacheSlide = targetSharedCacheSlide;
     addressSpace.translateSharedCache = translateSharedCache;
-    uint64_t targetGetpid = 0;
-    if (!RCDuoTranslateSharedCacheAddress(&addressSpace, (uint64_t)(uintptr_t)getpidSymbol, YES, &targetGetpid, &operationError, @"getpid")) goto cleanup;
-    RCLog(logger, @"RC DUO ADDRESS_MAP self_slide=0x%08x target_slide=0x%08x target_getpid=0x%016llx", selfSharedCacheSlide, targetSharedCacheSlide, targetGetpid);
     /* ForceQuit's session model disables cross-task pointer authentication
      * before the first exception. On this exact arm64e.x1 kernel, both state
      * conversion directions test thread+0x100 bit 0 and emit/accept a
@@ -898,7 +895,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     actionsMayBeInstalled = YES;
     // The worker arms AST_GUARD only after the action is live.
     injectionPatched = YES;
-    RCLog(logger, @"RC DUO INJECT ast=0x%x code=0x%016llx state=issued", RCASTGuard, guardCode);
     if (!RCWaitException(exceptionPort, &pending, 10000, &operationError, @"SpringBoard EXC_GUARD")) goto cleanup;
     pendingActive = firstTrapReceived = YES;
     if (!RCExceptionIsInjectedGuard(&pending, guardCode)) {
@@ -911,7 +907,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     guardFieldsPatched = NO;
     injectionPatched = NO;
     originalState = pending.state;
-    RCLog(logger, @"RC DUO TRAP exception=%u pc=0x%016llx lr=0x%016llx sp=0x%016llx flags=0x%x", pending.exception, originalState.pc, originalState.lr, originalState.sp, originalState.flags);
     if (!targetNoPtrauthEnabled || !(originalState.flags & RCArmThreadState64NoPtrauth) || !originalState.pc || originalState.pc > kDuoUserVAMask || !originalState.sp ||
         originalState.sp > kDuoUserVAMask) {
         operationError = RCError(168, @"target did not deliver a canonical no-ptrauth state");
@@ -946,7 +941,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         operationError = RCError(169, @"final thread-state restore was rejected");
         goto cleanup;
     }
-    RCLog(logger, @"RC DUO RESTORE verified=1 repeat_exception=0");
     // Keep helper objects alive until every delayed model unload completes.
     if (!RCQuiesceTransport(180000, &operationError, @"post-target-resume")) goto cleanup;
     postTargetQuiesced = YES;
@@ -1010,7 +1004,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         }
         targetNoPtrauthEnabled = NO;
         actionsMayBeInstalled = NO;
-        RCLog(logger, @"RC DUO HANDLER cleared=1 tro=0x%016llx actions=0x%016llx selected_ports=0 machine_flags=0x%016llx", clearedTro, clearedActions, restoredMachineFlags);
     }
     RCLog(logger, @"RC DUO PASS function=remote-call pid=%d thread=0x%016llx restore=state,fields,task-guard,machine-flags handler=cleared", observedPID, targetThread);
     success = YES;
