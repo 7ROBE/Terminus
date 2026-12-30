@@ -184,7 +184,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     KRWUseTemplates(&configured, zero);
 
     configured.staticKernelBase = layout->staticKernelBase;
-    configured.imageSize = layout->imageSize;
     configured.traceRingCounter = layout->traceRingCounter;
     configured.scratchBase = layout->scratchBase;
     configured.scratchSize = layout->scratchSize;

@@ -23,7 +23,7 @@ static const uint32_t KRWExactBindVectorOffset = 0x160U;
 // objects without rebuilding and restoring the complete read carrier for each
 // word. Each address is a kernel virtual byte address. The original addresses
 // are the values teardown must restore. windowCount counts 16-byte copyout
-// windows. The two poll counts count host_statistics64 calls. startTicks is a
+// windows. pointerPollCount counts host_statistics64 calls. startTicks is a
 // mach_absolute_time value. The context owns every field from begin through
 // teardown, then clears the complete structure.
 typedef struct {
@@ -39,7 +39,6 @@ typedef struct {
     BOOL ackReady;
     NSUInteger windowCount;
     NSUInteger pointerPollCount;
-    NSUInteger valuePollCount;
     uint64_t startTicks;
 } KRWBulkSessionState;
 

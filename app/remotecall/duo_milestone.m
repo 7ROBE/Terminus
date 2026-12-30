@@ -838,7 +838,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     uint64_t astBit = 0, astWord = 0;
     exception_mask_t masks = EXC_MASK_GUARD | EXC_MASK_BAD_ACCESS | EXC_MASK_BAD_INSTRUCTION | EXC_MASK_BREAKPOINT | EXC_MASK_ARITHMETIC;
     BOOL actionsMayBeInstalled = NO;
-    BOOL inheritedStaleActions = NO;
     BOOL dummyMutexSafe = YES;
     BOOL guardPatched = NO, guardFieldsPatched = NO;
     BOOL injectionPatched = NO;
@@ -891,16 +890,9 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     }
     BOOL originalActionPortsClear = YES;
     if (!RCExceptionActionPortsAreClear(originalActionsPointer, masks, o->exception_action_size, &originalActionPortsClear, &operationError, @"original target exception actions")) goto cleanup;
-    if (!originalActionPortsClear && !(targetOriginalMachineFlagsWord & RCArmMachineThreadDisableUserJOP)) {
-        operationError = RCError(59, @"target thread had unrecognized pre-existing exception actions");
-        goto cleanup;
-    }
     if (!originalActionPortsClear) {
-        /* A previous RemoteCall process may have exited after restoring the
-         * thread but before its null-port TRO rotation completed. The
-         * persistent x1 state-mode bit is the provenance marker that lets the
-         * next launch safely replace that stale action through XNU. */
-        inheritedStaleActions = YES;
+        operationError = RCError(59, @"target thread already has exception actions; reboot required");
+        goto cleanup;
     }
     if (targetOriginalOptions & RCThreadInMachException) {
         operationError = RCError(109, @"target thread was already handling a Mach exception");
@@ -1188,7 +1180,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
             goto cleanup;
         }
 
-        uint64_t restoredMachineFlags = inheritedStaleActions ? targetOriginalMachineFlagsWord & ~(uint64_t)RCArmMachineThreadDisableUserJOP : targetOriginalMachineFlagsWord;
+        uint64_t restoredMachineFlags = targetOriginalMachineFlagsWord;
         uint64_t machineFlagsReadback = 0;
         if (!RCWrite64(targetThread + o->thread_machine_flags, restoredMachineFlags, &operationError, @"target machine flags restore") ||
             !RCRead64(targetThread + o->thread_machine_flags, &machineFlagsReadback, &operationError, @"target machine flags restore readback") || machineFlagsReadback != restoredMachineFlags) {

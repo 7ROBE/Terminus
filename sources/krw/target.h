@@ -17,7 +17,6 @@ typedef struct {
     // Some confirmed carriers return a live program after their mapped store.
     BOOL acceptsCompletedLoad;
     uint64_t staticKernelBase;
-    uint64_t imageSize;
     uint64_t traceRingCounter;
     uint64_t scratchBase;
     uint64_t scratchSize;
