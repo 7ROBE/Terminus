@@ -41,7 +41,6 @@ static BOOL ValidSlideFields(const KRWTarget* target, uint64_t slide, uint64_t b
 }
 
 @interface KRWContext (PrimitiveDispatch)
-- (BOOL)aneWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 - (BOOL)socketCarrierReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
 - (BOOL)socketCarrierWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 @end
@@ -366,82 +365,6 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
 }
 
 #pragma mark - Selected buffer dispatch
-
-- (BOOL)aneWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error {
-    if (size == 0) return YES;
-    uint64_t last = 0;
-    if (!input || !KRWIsCanonicalKernelAddress(address) || __builtin_add_overflow(address, (uint64_t)size - 1, &last) || !KRWIsCanonicalKernelAddress(last)) {
-        return [self fail:@"ANE write received an invalid kernel range" code:71 error:error];
-    }
-
-    // Snapshot every aligned 8-byte word touched by the request and merge only
-    // the caller's bytes. An 8-byte store cannot cross a 16 KiB page boundary.
-    uint64_t shadowStart = address & ~7ULL;
-    uint64_t shadowLast = last & ~7ULL;
-    uint64_t wordCount64 = ((shadowLast - shadowStart) >> 3) + 1;
-    if (wordCount64 > NSUIntegerMax / sizeof(uint64_t)) {
-        return [self fail:@"ANE write shadow is too large" code:73 error:error];
-    }
-    NSUInteger wordCount = (NSUInteger)wordCount64;
-    NSUInteger shadowLength = wordCount * sizeof(uint64_t);
-    NSMutableData* original = [NSMutableData dataWithLength:shadowLength];
-    NSMutableData* desired = [NSMutableData dataWithLength:shadowLength];
-    uint64_t* originalWords = original.mutableBytes;
-    uint64_t* desiredWords = desired.mutableBytes;
-    for (NSUInteger index = 0; index < wordCount; ++index) {
-        uint64_t wordAddress = shadowStart + index * sizeof(uint64_t);
-        if (![self aneRead64AtAddress:wordAddress value:&originalWords[index] error:error]) {
-            return NO;
-        }
-        desiredWords[index] = originalWords[index];
-    }
-    NSUInteger payloadOffset = (NSUInteger)(address - shadowStart);
-    memcpy((uint8_t*)desired.mutableBytes + payloadOffset, input, size);
-
-    NSMutableIndexSet* attempted = [NSMutableIndexSet indexSet];
-    NSError* operationError = nil;
-    BOOL operationOK = YES;
-    for (NSUInteger index = 0; index < wordCount; ++index) {
-        if (desiredWords[index] == originalWords[index]) continue;
-        uint64_t wordAddress = shadowStart + index * sizeof(uint64_t);
-        [attempted addIndex:index];
-        if (![self write64ExactAtAddress:wordAddress value:desiredWords[index] error:&operationError]) {
-            operationOK = NO;
-            break;
-        }
-        uint64_t observed = 0;
-        if (![self aneRead64AtAddress:wordAddress value:&observed error:&operationError] || observed != desiredWords[index]) {
-            if (!operationError) {
-                operationError = [NSError errorWithDomain:KRWErrorDomain code:74 userInfo:@{NSLocalizedDescriptionKey : @"exact 8-byte verification mismatch"}];
-            }
-            operationOK = NO;
-            break;
-        }
-    }
-
-    if (!operationOK) {
-        NSError* rollbackError = nil;
-        BOOL rolledBack = YES;
-        NSUInteger index = attempted.lastIndex;
-        while (index != NSNotFound) {
-            uint64_t wordAddress = shadowStart + index * sizeof(uint64_t);
-            NSError* oneError = nil;
-            BOOL issued = [self write64ExactAtAddress:wordAddress value:originalWords[index] error:&oneError];
-            uint64_t observed = 0;
-            BOOL verified = issued && [self aneRead64AtAddress:wordAddress value:&observed error:&oneError] && observed == originalWords[index];
-            if (!verified) {
-                rolledBack = NO;
-                if (!rollbackError) rollbackError = oneError;
-            }
-            index = [attempted indexLessThanIndex:index];
-        }
-        return [self fail:[NSString stringWithFormat:@"ANE write failed (%@); rollback=%@%@", operationError.localizedDescription ?: @"unknown", rolledBack ? @"succeeded" : @"failed",
-                                                     rollbackError ? [NSString stringWithFormat:@" (%@)", rollbackError.localizedDescription] : @""]
-                     code:75
-                    error:error];
-    }
-    return YES;
-}
 
 - (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error {
     if (!_primitives.read) {

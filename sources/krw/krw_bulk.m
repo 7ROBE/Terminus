@@ -76,10 +76,6 @@ static BOOL KRWBulkRead(KRWContext* context, uint64_t address, void* output, siz
     return [context bulkReadAtAddress:address output:output size:size error:error];
 }
 
-static BOOL KRWSessionWrite(KRWContext* context, uint64_t address, const void* input, size_t size, NSError** error) {
-    return [context aneWriteAtAddress:address input:input size:size error:error];
-}
-
 @implementation KRWContext (BulkSession)
 
 #pragma mark - Acknowledged bulk cache session
@@ -245,11 +241,10 @@ static BOOL KRWSessionWrite(KRWContext* context, uint64_t address, const void* i
                     error:error];
     }
 
-    // Socket setup temporarily selects the bulk reader. Keep its unused write
-    // slot valid with the direct ANE writer. Teardown selects the socket.
+    // Socket setup uses this temporary reader before public KRW is active.
+    // All setup stores call the sealed ANE word writers directly.
     _primitives = (KRWPrimitivePair){
         .read = KRWBulkRead,
-        .write = KRWSessionWrite,
     };
     return YES;
 }

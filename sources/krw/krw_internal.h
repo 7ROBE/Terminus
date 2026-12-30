@@ -131,7 +131,6 @@ typedef struct {
 - (BOOL)teardownWithError:(NSError**)error;
 - (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error;
 - (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
-- (BOOL)aneWriteAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error;
 - (BOOL)beginBulkReadSessionWithError:(NSError**)error;
 - (void)selectRuntimePrimitives;
 - (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(KRWModelLoadResult* _Nullable* _Nullable)loadResult error:(NSError**)error;
