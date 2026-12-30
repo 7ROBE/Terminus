@@ -13,9 +13,6 @@ static const NSUInteger kBulkWindowLimit = 262144;
 static const NSUInteger kBulkPollLimit = 524288;
 static const uint64_t kBulkSessionLimitMilliseconds =
     30ULL * 60ULL * 1000ULL;
-#if !KRW_SETUP_ONLY
-static const size_t kObservedWriteBufferLimit = 1U << 20;
-#endif
 
 _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
                "24B156 HOST_VM_INFO64 count changed");
@@ -83,12 +80,6 @@ static NSData *BulkHostStatisticsCacheCopy(
                    output:(void *)output
                      size:(size_t)size
                     error:(NSError **)error;
-#if !KRW_SETUP_ONLY
-- (BOOL)observedWriteBufferAtAddress:(uint64_t)address
-                               input:(const void *)input
-                                size:(size_t)size
-                               error:(NSError **)error;
-#endif
 - (BOOL)setBulkReadDataPointer:(uint64_t)value
                     forceExact:(BOOL)forceExact
                          error:(NSError **)error;
@@ -96,11 +87,6 @@ static NSData *BulkHostStatisticsCacheCopy(
                                   error:(NSError **)error;
 - (BOOL)waitForBulkReadDataPointer:(uint64_t)value
                              error:(NSError **)error;
-#if !KRW_SETUP_ONLY
-- (BOOL)waitForBulkReadValue:(uint64_t)value
-                   atAddress:(uint64_t)address
-                       error:(NSError **)error;
-#endif
 - (void)releaseObservedLoadResult:(nullable KRWModelLoadResult *)result;
 - (BOOL)performBulkReadSessionTeardownWithError:(NSError **)error;
 @end
@@ -113,13 +99,8 @@ static BOOL KRWBulkRead(KRWContext *context, uint64_t address,
 
 static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
                             const void *input, size_t size, NSError **error) {
-#if KRW_SETUP_ONLY
     return [context aneWriteAtAddress:address input:input size:size
                                 error:error];
-#else
-    return [context observedWriteBufferAtAddress:address input:input size:size
-                                           error:error];
-#endif
 }
 
 @implementation KRWContext (BulkSession)
@@ -358,9 +339,8 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
                          code:84 error:error];
     }
 
-    // Socket setup and the demo share this temporary ANE read implementation.
-    // Switch the complete function pair once. Session teardown restores the
-    // carrier that initialization selected, including an active socket.
+    // Socket setup temporarily selects the bulk reader. Keep its unused write
+    // slot valid with the direct ANE writer. Teardown selects the socket.
     _primitives = (KRWPrimitivePair){
         .read = KRWBulkRead,
         .write = KRWSessionWrite,
@@ -546,302 +526,6 @@ static BOOL KRWSessionWrite(KRWContext *context, uint64_t address,
     }
     return YES;
 }
-
-#if !KRW_SETUP_ONLY
-
-- (BOOL)waitForBulkReadValue:(uint64_t)value
-                   atAddress:(uint64_t)address
-                       error:(NSError **)error {
-    if (!_bulk.active || !_bulk.ackReady) {
-        return [self fail:@"observed write requires an acknowledged bulk session"
-                         code:87 error:error];
-    }
-    const size_t windowSize =
-        (size_t)_target.bulkReadCount * sizeof(uint32_t);
-    uint64_t addressEnd = 0;
-    uint64_t windowEnd = 0;
-    if (__builtin_add_overflow(address, sizeof(uint64_t), &addressEnd) ||
-        __builtin_add_overflow(_bulk.currentData, windowSize, &windowEnd) ||
-        address < _bulk.currentData || addressEnd > windowEnd) {
-        return [self fail:@"observed target is outside the current cache window"
-                         code:87 error:error];
-    }
-
-    const size_t sourceOffset = (size_t)(address - _bulk.currentData);
-    uint64_t start = mach_absolute_time();
-    uint64_t observed = 0;
-    while (BulkElapsedMilliseconds(start) <= 1500) {
-        if (_bulk.valuePollCount >= kBulkPollLimit) {
-            return [self fail:@"observed write poll limit reached"
-                             code:87 error:error];
-        }
-        uint32_t words[HOST_VM_INFO64_COUNT] = {0};
-        mach_msg_type_number_t hostCount = 0;
-        kern_return_t hostReturn = BulkHostStatisticsFill(
-            _target.bulkReadFlavor, _target.bulkReadCount, 1,
-            words, &hostCount);
-        ++_bulk.valuePollCount;
-        if (hostReturn != KERN_SUCCESS ||
-            hostCount != _target.bulkReadCount) {
-            return [self fail:[NSString stringWithFormat:
-                @"observed write copy failed kr=0x%x count=%u",
-                hostReturn, hostCount] code:87 error:error];
-        }
-        memcpy(&observed, (const uint8_t *)words + sourceOffset,
-               sizeof(observed));
-        if (observed == value) return YES;
-        usleep(1000);
-    }
-    return [self fail:[NSString stringWithFormat:
-        @"observed write timed out address=%@ wanted=%@ observed=%@",
-        KRWHex64(address), KRWHex64(value), KRWHex64(observed)] code:87 error:error];
-}
-
-- (BOOL)observedWrite64AtAddress:(uint64_t)address
-                           value:(uint64_t)value
-                           error:(NSError **)error {
-    if (!_bulk.active || !_bulk.ackReady) {
-        return [self fail:@"observed write requires an acknowledged bulk session"
-                         code:87 error:error];
-    }
-    uint64_t addressEnd = 0;
-    if ((address & 7) != 0 || !KRWIsCanonicalKernelAddress(address) ||
-        __builtin_add_overflow(address, sizeof(uint64_t), &addressEnd) ||
-        !KRWIsCanonicalKernelAddress(addressEnd - 1)) {
-        return [self fail:@"observed write requires a canonical aligned 8-byte word"
-                         code:87 error:error];
-    }
-
-    const size_t primaryWindow =
-        (size_t)_target.bulkReadCount * sizeof(uint32_t);
-    const size_t ackWindow =
-        (size_t)_target.bulkReadAckCount * sizeof(uint32_t);
-    const struct {
-        uint64_t start;
-        size_t size;
-    } protectedRanges[] = {
-        {_bulk.control, 0x28},
-        {_bulk.ackControl, 0x28},
-        {_bulk.originalData, primaryWindow},
-        {_bulk.ackOriginalData, ackWindow},
-    };
-    for (NSUInteger i = 0;
-         i < sizeof(protectedRanges) / sizeof(protectedRanges[0]); ++i) {
-        uint64_t protectedEnd = 0;
-        if (protectedRanges[i].start != 0 &&
-            !__builtin_add_overflow(protectedRanges[i].start,
-                                    protectedRanges[i].size,
-                                    &protectedEnd) &&
-            address < protectedEnd && addressEnd > protectedRanges[i].start) {
-            return [self fail:@"observed target overlaps bulk-session state"
-                             code:87 error:error];
-        }
-    }
-
-    uint64_t baseline = 0;
-    if (![self bulkReadAtAddress:address output:&baseline
-                            size:sizeof(baseline) error:error]) {
-        return NO;
-    }
-    if (baseline == value) return YES;
-
-    NSError *writeError = nil;
-    KRWModelLoadResult *zeroResult = nil;
-    KRWModelLoadResult *maxResult = nil;
-    BOOL issued = NO;
-    const BOOL h12DirectZero = _target.hwxCPUSubtype == 3 &&
-        _target.zeroMapCount == 1 && value == 0;
-    if (h12DirectZero) {
-        // H12's native zero carrier can publish parser residue after the
-        // zero store. Its sealed direct writer has a dedicated exact-zero
-        // route, so retain that route for a requested final zero.
-        issued = [self write64ExactAtAddress:address value:value
-                                  error:&writeError];
-    } else if (value == UINT64_MAX) {
-        issued = [self write64MaxAtAddress:address value:value
-                                 loadResult:&maxResult error:&writeError];
-    } else if (BulkUsesComposedExactWrite(&_target)) {
-        issued = [self composedWrite64AtAddress:address value:value
-                                  zeroLoadResult:&zeroResult
-                                   maxLoadResult:&maxResult
-                                           error:&writeError];
-    } else {
-        issued = [self write64ExactAtAddress:address value:value
-                                  error:&writeError];
-    }
-    BOOL verified = issued &&
-        [self waitForBulkReadValue:value atAddress:address
-                            error:&writeError];
-    if (verified) {
-        [self releaseObservedLoadResult:zeroResult];
-        [self releaseObservedLoadResult:maxResult];
-        return YES;
-    }
-
-    // A rejected or early-returning carrier can still publish a store. Put
-    // the exact value observed on entry back and prove the rollback.
-    NSError *rollbackError = nil;
-    KRWModelLoadResult *rollbackZero = nil;
-    KRWModelLoadResult *rollbackMax = nil;
-    BOOL rollbackIssued = NO;
-    const BOOL h12RollbackZero = _target.hwxCPUSubtype == 3 &&
-        _target.zeroMapCount == 1 && baseline == 0;
-    if (h12RollbackZero) {
-        rollbackIssued = [self write64ExactAtAddress:address value:baseline
-                                          error:&rollbackError];
-    } else if (baseline == UINT64_MAX) {
-        rollbackIssued = [self write64MaxAtAddress:address value:baseline
-                                         loadResult:&rollbackMax
-                                              error:&rollbackError];
-    } else if (BulkUsesComposedExactWrite(&_target)) {
-        rollbackIssued = [self composedWrite64AtAddress:address
-                                                   value:baseline
-                                          zeroLoadResult:&rollbackZero
-                                           maxLoadResult:&rollbackMax
-                                                   error:&rollbackError];
-    } else {
-        rollbackIssued = [self write64ExactAtAddress:address value:baseline
-                                          error:&rollbackError];
-    }
-    BOOL rollbackVerified = rollbackIssued &&
-        [self waitForBulkReadValue:baseline atAddress:address
-                            error:&rollbackError];
-    if (rollbackVerified) {
-        [self releaseObservedLoadResult:rollbackZero];
-        [self releaseObservedLoadResult:rollbackMax];
-    }
-    return [self fail:[NSString stringWithFormat:
-        @"observed write failed: %@; rollback=%@%@",
-        writeError.localizedDescription ?: @"carrier or verification failure",
-        rollbackVerified ? @"succeeded" : @"failed",
-        rollbackError ? [NSString stringWithFormat:@" (%@)",
-            rollbackError.localizedDescription] : @""]
-                     code:87 error:error];
-}
-
-- (BOOL)observedWriteBufferAtAddress:(uint64_t)address
-                               input:(const void *)input
-                                size:(size_t)size
-                               error:(NSError **)error {
-    if (size == 0) return YES;
-    if (!_bulk.active || !_bulk.ackReady) {
-        return [self fail:@"observed buffer write requires an acknowledged session"
-                         code:89 error:error];
-    }
-    uint64_t last = 0;
-    if (!input || size > kObservedWriteBufferLimit ||
-        !KRWIsCanonicalKernelAddress(address) ||
-        __builtin_add_overflow(address, (uint64_t)size - 1, &last) ||
-        !KRWIsCanonicalKernelAddress(last)) {
-        return [self fail:@"observed buffer write has an invalid range"
-                         code:89 error:error];
-    }
-
-    uint64_t shadowStart = address & ~7ULL;
-    uint64_t shadowLast = last & ~7ULL;
-    uint64_t wordCount64 = ((shadowLast - shadowStart) >> 3) + 1;
-    if (wordCount64 > NSUIntegerMax / sizeof(uint64_t)) {
-        return [self fail:@"observed buffer write shadow is too large"
-                         code:89 error:error];
-    }
-    NSUInteger wordCount = (NSUInteger)wordCount64;
-    NSUInteger shadowLength = wordCount * sizeof(uint64_t);
-    if (wordCount > kBulkWindowLimit - _bulk.windowCount) {
-        return [self fail:@"observed buffer snapshot exceeds session budget"
-                         code:89 error:error];
-    }
-
-    NSMutableData *original = [NSMutableData dataWithLength:shadowLength];
-    NSMutableData *desired = [NSMutableData dataWithLength:shadowLength];
-    if (![self bulkReadAtAddress:shadowStart output:original.mutableBytes
-                            size:shadowLength error:error]) {
-        return NO;
-    }
-    [desired setData:original];
-    NSUInteger payloadOffset = (NSUInteger)(address - shadowStart);
-    memcpy((uint8_t *)desired.mutableBytes + payloadOffset, input, size);
-
-    const uint64_t *originalWords = original.bytes;
-    const uint64_t *desiredWords = desired.bytes;
-    NSUInteger changedCount = 0;
-    for (NSUInteger index = 0; index < wordCount; ++index) {
-        if (originalWords[index] != desiredWords[index]) ++changedCount;
-    }
-    NSUInteger reserve = 0;
-    if (__builtin_mul_overflow(changedCount, (NSUInteger)2, &reserve) ||
-        __builtin_add_overflow(reserve, wordCount, &reserve) ||
-        __builtin_add_overflow(reserve, wordCount, &reserve) ||
-        reserve > kBulkWindowLimit - _bulk.windowCount) {
-        return [self fail:@"observed buffer verification exceeds session budget"
-                         code:89 error:error];
-    }
-
-    NSMutableIndexSet *attempted = [NSMutableIndexSet indexSet];
-    NSError *operationError = nil;
-    BOOL operationOK = YES;
-    for (NSUInteger index = 0; index < wordCount; ++index) {
-        if (originalWords[index] == desiredWords[index]) continue;
-        [attempted addIndex:index];
-        uint64_t wordAddress = shadowStart + index * sizeof(uint64_t);
-        if (![self observedWrite64AtAddress:wordAddress
-                                      value:desiredWords[index]
-                                      error:&operationError]) {
-            operationOK = NO;
-            break;
-        }
-    }
-
-    NSMutableData *verification = nil;
-    if (operationOK) {
-        verification = [NSMutableData dataWithLength:shadowLength];
-        operationOK = [self bulkReadAtAddress:shadowStart
-                                       output:verification.mutableBytes
-                                         size:shadowLength
-                                        error:&operationError] &&
-            [verification isEqualToData:desired];
-        if (!operationOK && !operationError) {
-            operationError = [NSError errorWithDomain:KRWBulkErrorDomain code:89
-                userInfo:@{NSLocalizedDescriptionKey:
-                    @"observed buffer verification mismatch"}];
-        }
-    }
-
-    if (!operationOK) {
-        NSError *rollbackError = nil;
-        BOOL rolledBack = YES;
-        NSUInteger index = attempted.lastIndex;
-        while (index != NSNotFound) {
-            uint64_t wordAddress = shadowStart + index * sizeof(uint64_t);
-            NSError *oneError = nil;
-            if (![self observedWrite64AtAddress:wordAddress
-                                          value:originalWords[index]
-                                          error:&oneError]) {
-                rolledBack = NO;
-                if (!rollbackError) rollbackError = oneError;
-            }
-            index = [attempted indexLessThanIndex:index];
-        }
-        NSMutableData *rolledBackBytes =
-            [NSMutableData dataWithLength:shadowLength];
-        BOOL rollbackRead = [self bulkReadAtAddress:shadowStart
-                                             output:rolledBackBytes.mutableBytes
-                                               size:shadowLength
-                                              error:&rollbackError];
-        rolledBack = rolledBack && rollbackRead &&
-            [rolledBackBytes isEqualToData:original];
-        return [self fail:[NSString stringWithFormat:
-            @"observed buffer write failed (%@); rollback=%@%@",
-            operationError.localizedDescription ?: @"unknown",
-            rolledBack ? @"succeeded" : @"failed",
-            rollbackError ? [NSString stringWithFormat:@" (%@)",
-                rollbackError.localizedDescription] : @""]
-                         code:89 error:error];
-    }
-
-    return YES;
-}
-
-#endif
 
 #pragma mark - Bulk session teardown
 

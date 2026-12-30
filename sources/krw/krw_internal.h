@@ -146,9 +146,6 @@ typedef struct {
                     error:(NSError **)error;
 - (BOOL)beginBulkReadSessionWithError:(NSError **)error;
 - (void)selectRuntimePrimitives;
-- (BOOL)observedWrite64AtAddress:(uint64_t)address
-                           value:(uint64_t)value
-                           error:(NSError **)error;
 - (BOOL)write64MaxAtAddress:(uint64_t)address
                        value:(uint64_t)value
                   loadResult:(KRWModelLoadResult * _Nullable * _Nullable)loadResult

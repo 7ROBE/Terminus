@@ -31,7 +31,6 @@
 		A10000000000000000000027 /* duo_milestone.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003D /* duo_milestone.m */; };
 		A10000000000000000000028 /* duo_worker_io.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003F /* duo_worker_io.m */; };
 		A10000000000000000000029 /* demo_target.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000042 /* demo_target.m */; };
-		A1000000000000000000002A /* bulk_session_lease.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000044 /* bulk_session_lease.m */; };
 		A1000000000000000000002B /* kaslr_slide.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000045 /* kaslr_slide.c */; };
 		A1000000000000000000002C /* leak.c in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000048 /* leak.c */; };
 		A1000000000000000000002D /* appledb.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000004A /* appledb.m */; };
@@ -90,8 +89,6 @@
 		A20000000000000000000040 /* layout.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = layout.h; sourceTree = "<group>"; };
 		A20000000000000000000041 /* demo_target.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = demo_target.h; sourceTree = "<group>"; };
 		A20000000000000000000042 /* demo_target.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = demo_target.m; sourceTree = "<group>"; };
-		A20000000000000000000043 /* bulk_session_lease.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bulk_session_lease.h; sourceTree = "<group>"; };
-		A20000000000000000000044 /* bulk_session_lease.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = bulk_session_lease.m; sourceTree = "<group>"; };
 		A20000000000000000000045 /* kaslr_slide.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = kaslr_slide.c; sourceTree = "<group>"; };
 		A20000000000000000000046 /* kaslr_slide.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kaslr_slide.h; sourceTree = "<group>"; };
 		A20000000000000000000047 /* kaslr_log.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kaslr_log.h; sourceTree = "<group>"; };
@@ -152,8 +149,6 @@
 				A20000000000000000000001 /* demo_run.m */,
 				A20000000000000000000041 /* demo_target.h */,
 				A20000000000000000000042 /* demo_target.m */,
-				A20000000000000000000043 /* bulk_session_lease.h */,
-				A20000000000000000000044 /* bulk_session_lease.m */,
 				A40000000000000000000006 /* remotecall */,
 				A20000000000000000000008 /* info.plist */,
 				A20000000000000000000037 /* bridging_header.h */,
@@ -352,7 +347,6 @@
 			files = (
 				A10000000000000000000001 /* demo_run.m in Sources */,
 				A10000000000000000000029 /* demo_target.m in Sources */,
-				A1000000000000000000002A /* bulk_session_lease.m in Sources */,
 				A10000000000000000000002 /* krw.m in Sources */,
 				A10000000000000000000033 /* krw_ane_read.m in Sources */,
 				A10000000000000000000034 /* krw_ane_write.m in Sources */,

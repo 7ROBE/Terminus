@@ -1,5 +1,4 @@
 #import "bridging_header.h"
-#import "bulk_session_lease.h"
 #import "demo_target.h"
 #import "krw.h"
 #import "krw_private.h"
@@ -44,20 +43,7 @@ static BOOL RunLegacy(void)
         return NO;
     }
 
-    NSString *error = nil;
-    if (!RCBulkSessionBegin(&error)) {
-        DemoLog([NSString stringWithFormat:
-            @"bulk session begin failed; reboot before retrying: %@", error]);
-        return NO;
-    }
-
     int status = rc_run();
-    NSString *endError = nil;
-    if (!RCBulkSessionEnd(&endError)) {
-        DemoLog([NSString stringWithFormat:
-            @"bulk session end failed; reboot before retrying: %@", endError]);
-        return NO;
-    }
     if (status != 0) {
         DemoLog([NSString stringWithFormat:@"RemoteCall failed: %d", status]);
         return NO;
@@ -134,13 +120,6 @@ void DemoRun(BOOL remoteCall, void (^completion)(BOOL))
             springBoardPID]);
 
         BOOL duo = target == RCDemoTargetDuo;
-        if (!duo && !RCBulkSessionAdmit(&error)) {
-            DemoLog(error ?: @"bulk session admission failed");
-            krw_deinit();
-            finish(NO);
-            return;
-        }
-
         BOOL passed = duo ? RunDuo() : RunLegacy();
         if ((duo && krw_duo_worker_io_quarantined()) ||
             (!duo && rc_session_unsafe())) {

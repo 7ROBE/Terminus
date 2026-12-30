@@ -668,8 +668,8 @@ static BOOL KRWSocketWrite(KRWContext *context, uint64_t address,
 }
 
 - (BOOL)endBulkSessionIfActiveWithError:(NSError **)error {
-    // Socket setup and the demo can temporarily redirect the cache. Restore
-    // both pointers before ANE stops or any carrier-owned resources close.
+    // Socket setup can temporarily redirect both cache pointers. Restore them
+    // before ANE stops or any carrier-owned resources close.
     return !_bulk.active || [self endBulkReadSessionWithError:error];
 }
 
