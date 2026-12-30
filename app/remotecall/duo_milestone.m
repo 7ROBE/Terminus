@@ -1,8 +1,8 @@
 #import "duo_milestone.h"
 
+#import "demo_target.h"
 #import "duo_worker_io.h"
 #import "krw_private.h"
-#import "layout.h"
 
 #import <dlfcn.h>
 #import <errno.h>
@@ -164,14 +164,18 @@ static NSError* RCError(NSInteger code, NSString* message) {
     return [NSError errorWithDomain:KRWDuoRCErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : message}];
 }
 
+static BOOL RCFail(NSError** error, NSInteger code, NSString* message) {
+    if (error && !*error) *error = RCError(code, message);
+    return NO;
+}
+
 BOOL krw_duo_worker_io_quarantined(void) {
     return gRCDuoWorkerIOQuarantined;
 }
 
 static BOOL RCRead(uint64_t address, void* value, size_t size, NSError** error, NSString* label) {
     if (krw_kreadbuf(address, value, size) == KRWStatusOK) return YES;
-    if (error) *error = RCError(71, [NSString stringWithFormat:@"%@ read at 0x%016llx failed: %@", label, address, krw_last_error()]);
-    return NO;
+    return RCFail(error, 71, [NSString stringWithFormat:@"%@ read at 0x%016llx failed: %@", label, address, krw_last_error()]);
 }
 
 static BOOL RCRead64(uint64_t address, uint64_t* value, NSError** error, NSString* label) {
@@ -184,8 +188,7 @@ static BOOL RCRead32(uint64_t address, uint32_t* value, NSError** error, NSStrin
 
 static BOOL RCWrite64(uint64_t address, uint64_t value, NSError** error, NSString* label) {
     if (krw_kwrite64(address, value) == KRWStatusOK) return YES;
-    if (error) *error = RCError(72, [NSString stringWithFormat:@"%@ write at 0x%016llx failed: %@", label, address, krw_last_error()]);
-    return NO;
+    return RCFail(error, 72, [NSString stringWithFormat:@"%@ write at 0x%016llx failed: %@", label, address, krw_last_error()]);
 }
 
 static BOOL RCQuiesceTransport(uint32_t timeoutMs, NSError** error, NSString* phase) {
@@ -199,38 +202,28 @@ static BOOL RCQuiesceTransport(uint32_t timeoutMs, NSError** error, NSString* ph
 }
 
 static BOOL RCReadPointer(uint64_t address, uint64_t* value, NSError** error, NSString* label) {
-    if (!RCDemoReadPointer(address, value)) {
-        if (error) *error = RCError(20, [NSString stringWithFormat:@"%@ is not a valid kernel pointer", label]);
-        return NO;
-    }
-    return YES;
+    return RCDemoReadPointer(address, value) || RCFail(error, 20, [NSString stringWithFormat:@"%@ is not a valid kernel pointer", label]);
 }
 
 // Each selected mask indexes an exception_action entry whose first eight bytes
 // hold the signed port pointer. Preserve the array's 42-bit allocation tag.
 static BOOL RCExceptionActionPortsAreClear(uint64_t rawActions, exception_mask_t masks, uint32_t actionSize, BOOL* portsClear, NSError** error, NSString* label) {
-    if (!portsClear) {
-        if (error) *error = RCError(170, @"missing exception-action state output");
-        return NO;
-    }
+    if (!portsClear) return RCFail(error, 170, @"missing exception-action state output");
     *portsClear = NO;
     if (rawActions == 0) {
         *portsClear = YES;
         return YES;
     }
     uint64_t actions = RCDemoPointerForAccess(rawActions);
-    if (!RCDemoKernelPointer(actions) || actionSize < sizeof(uint64_t) || actionSize > 0x80 || (actionSize & 7u)) {
-        if (error) *error = RCError(170, [NSString stringWithFormat:@"%@ has an invalid action array or entry size", label]);
-        return NO;
-    }
+    if (!RCDemoKernelPointer(actions) || actionSize < sizeof(uint64_t) || actionSize > 0x80 || (actionSize & 7u))
+        return RCFail(error, 170, [NSString stringWithFormat:@"%@ has an invalid action array or entry size", label]);
     for (unsigned type = 1; type < 32; ++type) {
         if (!(masks & (UINT32_C(1) << type))) continue;
         uint64_t port = 0;
         uint64_t offset = (uint64_t)type * actionSize;
         uint64_t address = 0;
         if (__builtin_add_overflow(actions, offset, &address) || !RCRead64(address, &port, error, [NSString stringWithFormat:@"%@ action[%u] port", label, type])) {
-            if (error && !*error) *error = RCError(170, @"exception-action address overflow");
-            return NO;
+            return RCFail(error, 170, @"exception-action address overflow");
         }
         if (port != 0) return YES;
     }
@@ -240,20 +233,13 @@ static BOOL RCExceptionActionPortsAreClear(uint64_t rawActions, exception_mask_t
 
 static BOOL RCResolveProcByName(const char* wanted, uint64_t* procOut, pid_t* pidOut, NSError** error) {
     pid_t pid = RCDemoPIDForName(wanted);
-    if (pid <= 1 || !RCDemoResolveProcByPID(pid, procOut)) {
-        if (error) *error = RCError(24, [NSString stringWithFormat:@"process %s was not found", wanted]);
-        return NO;
-    }
+    if (pid <= 1 || !RCDemoResolveProcByPID(pid, procOut)) return RCFail(error, 24, [NSString stringWithFormat:@"process %s was not found", wanted]);
     if (pidOut) *pidOut = pid;
     return YES;
 }
 
 static BOOL RCResolvePortKobject(uint64_t selfTask, mach_port_t name, uint64_t* threadOut, NSError** error) {
-    if (!RCDemoResolvePortKobject(selfTask, name, threadOut)) {
-        if (error) *error = RCError(29, @"invalid thread kobject");
-        return NO;
-    }
-    return YES;
+    return RCDemoResolvePortKobject(selfTask, name, threadOut) || RCFail(error, 29, @"invalid thread kobject");
 }
 
 static mach_port_t RCCreateExceptionPort(NSError** error) {
@@ -277,8 +263,7 @@ static BOOL RCWaitException(mach_port_t port, RCDuoExceptionMessage* message, ma
     if (timeout != MACH_MSG_TIMEOUT_NONE) options |= MACH_RCV_TIMEOUT;
     kern_return_t kr = mach_msg(&message->head, options, 0, sizeof(*message), port, timeout, MACH_PORT_NULL);
     if (kr == KERN_SUCCESS) return YES;
-    if (error) *error = RCError(31, [NSString stringWithFormat:@"%@ exception wait failed: 0x%x", label, kr]);
-    return NO;
+    return RCFail(error, 31, [NSString stringWithFormat:@"%@ exception wait failed: 0x%x", label, kr]);
 }
 
 static BOOL RCReplyException(RCDuoExceptionMessage* message, const RCDuoThreadState* state, NSError** error, NSString* label) {
@@ -293,8 +278,7 @@ static BOOL RCReplyException(RCDuoExceptionMessage* message, const RCDuoThreadSt
     reply.state = *state;
     kern_return_t kr = mach_msg((mach_msg_header_t*)(void*)&reply, MACH_SEND_MSG, sizeof(reply), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
     if (kr == KERN_SUCCESS) return YES;
-    if (error) *error = RCError(32, [NSString stringWithFormat:@"%@ exception reply failed: 0x%x", label, kr]);
-    return NO;
+    return RCFail(error, 32, [NSString stringWithFormat:@"%@ exception reply failed: 0x%x", label, kr]);
 }
 
 static BOOL RCExceptionIsInjectedGuard(const RCDuoExceptionMessage* message, uint64_t guardCode) {
@@ -353,7 +337,7 @@ static BOOL RCPrepareCrossProcessExceptionReply(uint64_t kernelThread, uint64_t 
 // XNU installs and signs the action for the target thread_ro allocation.
 static BOOL RCSetExceptionPortWithTRODance(uint64_t selfTask, uint64_t targetTro, mach_port_t dummyThreadMach, uint64_t dummyThread, uint64_t dummyTro, exception_mask_t masks,
                                            mach_port_t exceptionPort, const RCDuoTROPostWakePlan* postWake, BOOL* actionsMayBeInstalled, BOOL* dummyMutexSafe, krw_log_block_t logger, NSError** error) {
-    const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
+    const RCDemoLayout* o = RCDemoCurrentLayout();
     pthread_t helperPthread = NULL;
     mach_port_t helperMach = MACH_PORT_NULL;
     uint64_t helperThread = 0;
@@ -547,50 +531,34 @@ cleanup:
 static BOOL RCDuoTranslateSharedCacheAddress(RCDuoAddressSpace* space, uint64_t localAddress, BOOL requireImageSlide, uint64_t* targetAddress, NSError** error, NSString* label) {
     uint64_t canonical = localAddress & kDuoUserVAMask;
     if (!space->translateSharedCache) {
-        if (!canonical || canonical > kDuoUserVAMask) {
-            if (error) *error = RCError(164, [NSString stringWithFormat:@"invalid shared-cache address for %@", label]);
-            return NO;
-        }
+        if (!canonical || canonical > kDuoUserVAMask) return RCFail(error, 164, [NSString stringWithFormat:@"invalid shared-cache address for %@", label]);
         *targetAddress = canonical;
         return YES;
     }
     uint32_t localSlide = space->localSharedCacheSlide;
     uint32_t targetSlide = space->targetSharedCacheSlide;
-    if (!canonical || localSlide == UINT32_MAX || targetSlide == UINT32_MAX || (localSlide & 0x3fff) != 0 || (targetSlide & 0x3fff) != 0 || canonical < localSlide) {
-        if (error) *error = RCError(164, [NSString stringWithFormat:@"invalid shared-cache mapping for %@", label]);
-        return NO;
-    }
+    if (!canonical || localSlide == UINT32_MAX || targetSlide == UINT32_MAX || (localSlide & 0x3fff) != 0 || (targetSlide & 0x3fff) != 0 || canonical < localSlide)
+        return RCFail(error, 164, [NSString stringWithFormat:@"invalid shared-cache mapping for %@", label]);
     if (requireImageSlide) {
         intptr_t imageSlide = 0;
-        if (!RCDyldSlideForAddress((const void*)(uintptr_t)canonical, &imageSlide) || imageSlide < 0 || (uint64_t)imageSlide > UINT32_MAX || (uint32_t)imageSlide != localSlide) {
-            if (error) *error = RCError(164, [NSString stringWithFormat:@"%@ was not in the expected local shared cache", label]);
-            return NO;
-        }
+        if (!RCDyldSlideForAddress((const void*)(uintptr_t)canonical, &imageSlide) || imageSlide < 0 || (uint64_t)imageSlide > UINT32_MAX || (uint32_t)imageSlide != localSlide)
+            return RCFail(error, 164, [NSString stringWithFormat:@"%@ was not in the expected local shared cache", label]);
     }
     uint64_t translated = canonical - localSlide + targetSlide;
-    if (!translated || translated > kDuoUserVAMask) {
-        if (error) *error = RCError(164, [NSString stringWithFormat:@"translated shared-cache address was invalid for %@", label]);
-        return NO;
-    }
+    if (!translated || translated > kDuoUserVAMask) return RCFail(error, 164, [NSString stringWithFormat:@"translated shared-cache address was invalid for %@", label]);
     *targetAddress = translated;
     return YES;
 }
 
 static BOOL RCDuoRemoteDispatch(RCDuoAddressSpace* space, uint64_t targetThread, uint64_t targetOriginalOptions, mach_port_t exceptionPort, RCDuoExceptionMessage* pending, BOOL* pendingActive,
                                 uint64_t function, const uint64_t* arguments, NSUInteger argumentCount, uint64_t* result, NSError** error, NSString* label) {
-    if (!*pendingActive || !function || argumentCount > 8) {
-        if (error) *error = RCError(160, [NSString stringWithFormat:@"invalid remote dispatch %@", label]);
-        return NO;
-    }
+    if (!*pendingActive || !function || argumentCount > 8) return RCFail(error, 160, [NSString stringWithFormat:@"invalid remote dispatch %@", label]);
     uint64_t targetFunction = 0;
     if (!RCDuoTranslateSharedCacheAddress(space, function, YES, &targetFunction, error, label)) {
         return NO;
     }
     RCDuoThreadState state = pending->state;
-    if (!(state.flags & RCArmThreadState64NoPtrauth)) {
-        if (error) *error = RCError(168, @"target exception state requires pointer authentication");
-        return NO;
-    }
+    if (!(state.flags & RCArmThreadState64NoPtrauth)) return RCFail(error, 168, @"target exception state requires pointer authentication");
     state.flags &= ~(RCArmThreadState64IBSignedLR | RCArmThreadState64KernelSignedPC | RCArmThreadState64KernelSignedLR);
     state.pc = targetFunction;
     state.lr = UINT64_C(0x401);
@@ -605,10 +573,7 @@ static BOOL RCDuoRemoteDispatch(RCDuoAddressSpace* space, uint64_t targetThread,
     *pending = next;
     *pendingActive = YES;
     BOOL valid = next.exception == EXC_BAD_ACCESS && next.codeCount >= 2 && next.code[1] == UINT64_C(0x401);
-    if (!valid) {
-        if (error) *error = RCError(161, [NSString stringWithFormat:@"remote call %@ did not reach the return sentinel", label]);
-        return NO;
-    }
+    if (!valid) return RCFail(error, 161, [NSString stringWithFormat:@"remote call %@ did not reach the return sentinel", label]);
     if (result) *result = next.state.x[0];
     return YES;
 }
@@ -643,10 +608,7 @@ static BOOL RCDuoRemoteMessage(RCDuoAddressSpace* space, uint64_t targetThread, 
     uint64_t arguments[6] = {
         receiver, RCDuoSelector(space, selector), a1, a2, a3, a4,
     };
-    if (!arguments[1]) {
-        if (error) *error = RCError(165, [NSString stringWithFormat:@"selector translation failed for %s", selector]);
-        return NO;
-    }
+    if (!arguments[1]) return RCFail(error, 165, [NSString stringWithFormat:@"selector translation failed for %s", selector]);
     return RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, objcMsgSend, arguments, 2 + argumentCount, result, error,
                                [NSString stringWithFormat:@"objc:%s", selector]);
 }
@@ -671,10 +633,7 @@ static BOOL RCDuoRunOverlay(RCDuoAddressSpace* space, uint64_t targetThread, uin
     uint64_t appClass = RCDuoClass(space, "UIApplication");
     uint64_t windowClass = RCDuoClass(space, "UIWindow");
     uint64_t colorClass = RCDuoClass(space, "UIColor");
-    if (!objcMsgSend || !difftimeFn || !appClass || !windowClass || !colorClass) {
-        if (error) *error = RCError(164, @"SpringBoard overlay symbols were unavailable");
-        return NO;
-    }
+    if (!objcMsgSend || !difftimeFn || !appClass || !windowClass || !colorClass) return RCFail(error, 164, @"SpringBoard overlay symbols were unavailable");
     uint64_t app = 0, windows = 0, host = 0, scene = 0;
     uint64_t window = 0, color = 0;
 #define RC_MESSAGE(receiver, selector, count, a1, output) \
@@ -699,29 +658,14 @@ static BOOL RCDuoRunOverlay(RCDuoAddressSpace* space, uint64_t targetThread, uin
     return YES;
 }
 static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
-    if (gRCDuoWorkerIOQuarantined) {
-        if (error) *error = RCError(2, @"a previous RemoteCall retained unsafe kernel state; reboot required");
-        return NO;
-    }
-    if (!RCDemoCurrentLayout()) {
-        if (error) *error = RCError(1, @"RemoteCall requires a resolved layout");
-        return NO;
-    }
-    if (!krw_is_ready()) {
-        if (error) *error = RCError(2, @"KRW is not initialized");
-        return NO;
-    }
-    if (!krw_uses_socket_carrier()) {
-        if (error) *error = RCError(2, @"RemoteCall requires the verified socket carrier");
-        return NO;
-    }
+    if (gRCDuoWorkerIOQuarantined) return RCFail(error, 2, @"a previous RemoteCall retained unsafe kernel state; reboot required");
+    if (!RCDemoCurrentLayout()) return RCFail(error, 1, @"RemoteCall requires a resolved layout");
+    if (!krw_is_ready()) return RCFail(error, 2, @"KRW is not initialized");
+    if (!krw_uses_socket_carrier()) return RCFail(error, 2, @"RemoteCall requires the verified socket carrier");
     KRWInfo info = krw_info();
     // Require the live worker created for this KRW session.
-    if (!gRCDuoWorkerIO.state || gRCDuoWorkerIO.pendingScript) {
-        if (error) *error = RCError(68, @"RemoteCall requires an authenticated worker I/O session on this boot");
-        return NO;
-    }
-    const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
+    if (!gRCDuoWorkerIO.state || gRCDuoWorkerIO.pendingScript) return RCFail(error, 68, @"RemoteCall requires an authenticated worker I/O session on this boot");
+    const RCDemoLayout* o = RCDemoCurrentLayout();
     NSError* operationError = nil;
     mach_port_t dummyThreadMach = MACH_PORT_NULL;
     mach_port_t exceptionPort = MACH_PORT_NULL;
