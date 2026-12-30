@@ -15,18 +15,6 @@ extern int proc_name(int pid, void* buffer, uint32_t bufferSize);
 
 enum {
     RCProcAllPIDs = 1,
-    RCProcPIDOffset = 0x60,
-    RCProcPIDHashLinkOffset = 0xa0,
-    RCProcROOffset = 0x18,
-    RCProcROTaskOffset = 0x8,
-    RCTaskThreadsOffset = 0x50,
-    RCTaskItkSpaceOffset = 0x310,
-    RCThreadROOwnerOffset = 0,
-    RCThreadROTaskOffset = 0x28,
-    RCIPCSpaceTableOffset = 0x48,
-    RCIPCEntryObjectOffset = 0,
-    RCIPCEntrySize = 0x18,
-    RCIPCPortKobjectOffset = 0x50,
 };
 
 static RCDemoLayout gLayout;
@@ -111,10 +99,10 @@ static BOOL RCResolveProc(const RCDemoLayout* layout, pid_t wanted, uint64_t* pr
     if (!RCRead(table + index * sizeof(uint64_t), &rawLink, sizeof(rawLink))) return NO;
     for (unsigned chain = 0; chain < 24 && rawLink; ++chain) {
         uint64_t link = KRWPointerForAccess(rawLink, layout->kernel_va_bits);
-        if (!RCKernelPointer(link, layout->kernel_va_bits) || link < layout->proc_pid_hash_link) break;
-        uint64_t candidate = link - layout->proc_pid_hash_link;
+        if (!RCKernelPointer(link, layout->kernel_va_bits) || link < RCProcPIDHashLinkOffset) break;
+        uint64_t candidate = link - RCProcPIDHashLinkOffset;
         uint32_t pid = UINT32_MAX;
-        if (!RCRead(candidate + layout->proc_pid, &pid, sizeof(pid))) return NO;
+        if (!RCRead(candidate + RCProcPIDOffset, &pid, sizeof(pid))) return NO;
         if (pid == (uint32_t)wanted) {
             *proc = candidate;
             return YES;
@@ -134,12 +122,12 @@ static BOOL RCResolveTask(const RCDemoLayout* layout, uint64_t proc, uint64_t* t
     uint64_t procRO = 0, task = 0, thread = 0, tro = 0;
     uint64_t owner = 0, ownerProc = 0, ownerTask = 0, predecessor = 0;
     uint32_t ctid = 0;
-    if (!layout || !taskOut || !RCKernelPointer(proc, layout->kernel_va_bits) || !RCReadPointer(proc + layout->proc_ro, layout->kernel_va_bits, &procRO) ||
-        !RCReadPointer(procRO + layout->proc_ro_task, layout->kernel_va_bits, &task) || !RCReadPointer(task + layout->task_threads, layout->kernel_va_bits, &thread) ||
-        !RCReadPointer(thread + layout->thread_t_tro, layout->kernel_va_bits, &tro) || !RCReadPointer(tro + layout->thread_ro_owner, layout->kernel_va_bits, &owner) ||
-        !RCReadPointer(tro + layout->thread_ro_proc, layout->kernel_va_bits, &ownerProc) || !RCReadPointer(tro + layout->thread_ro_task, layout->kernel_va_bits, &ownerTask) ||
+    if (!layout || !taskOut || !RCKernelPointer(proc, layout->kernel_va_bits) || !RCReadPointer(proc + RCProcROOffset, layout->kernel_va_bits, &procRO) ||
+        !RCReadPointer(procRO + RCProcROTaskOffset, layout->kernel_va_bits, &task) || !RCReadPointer(task + RCTaskThreadsOffset, layout->kernel_va_bits, &thread) ||
+        !RCReadPointer(thread + layout->thread_t_tro, layout->kernel_va_bits, &tro) || !RCReadPointer(tro + RCThreadROOwnerOffset, layout->kernel_va_bits, &owner) ||
+        !RCReadPointer(tro + RCThreadROProcOffset, layout->kernel_va_bits, &ownerProc) || !RCReadPointer(tro + RCThreadROTaskOffset, layout->kernel_va_bits, &ownerTask) ||
         !RCReadPointer(thread + layout->thread_task_threads + 8, layout->kernel_va_bits, &predecessor) || !RCRead(thread + layout->thread_ctid, &ctid, sizeof(ctid)) || owner != thread ||
-        ownerProc != proc || ownerTask != task || predecessor != task + layout->task_threads || ctid == 0)
+        ownerProc != proc || ownerTask != task || predecessor != task + RCTaskThreadsOffset || ctid == 0)
         return NO;
     *taskOut = task;
     return YES;
@@ -149,13 +137,13 @@ static BOOL RCResolvePortKobject(const RCDemoLayout* layout, uint64_t task, mach
     uint64_t space = 0;
     uint64_t rawTable = 0;
     uint64_t port = 0;
-    if (!layout || !object || !RCKernelPointer(task, layout->kernel_va_bits) || !RCReadPointer(task + layout->task_itk_space, layout->kernel_va_bits, &space) ||
-        !RCRead(space + layout->ipc_space_table, &rawTable, sizeof(rawTable)))
+    if (!layout || !object || !RCKernelPointer(task, layout->kernel_va_bits) || !RCReadPointer(task + RCTaskItkSpaceOffset, layout->kernel_va_bits, &space) ||
+        !RCRead(space + RCIPCSpaceTableOffset, &rawTable, sizeof(rawTable)))
         return NO;
     uint64_t table = RCDecodeSMRPointer(rawTable, layout->kernel_va_bits);
-    uint64_t entry = table + ((uint64_t)(uint32_t)name >> 8) * layout->ipc_entry_size;
-    if (!RCKernelPointer(table, layout->kernel_va_bits) || !RCReadPointer(entry + layout->ipc_entry_object, layout->kernel_va_bits, &port) ||
-        !RCReadPointer(port + layout->ipc_port_kobject, layout->kernel_va_bits, object))
+    uint64_t entry = table + ((uint64_t)(uint32_t)name >> 8) * RCIPCEntrySize;
+    if (!RCKernelPointer(table, layout->kernel_va_bits) || !RCReadPointer(entry + RCIPCEntryObjectOffset, layout->kernel_va_bits, &port) ||
+        !RCReadPointer(port + RCIPCPortKobjectOffset, layout->kernel_va_bits, object))
         return NO;
     return YES;
 }
@@ -204,33 +192,15 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.task_shared_region_slide = kernel.remoteCallTaskSharedRegionSlideOffset;
     layout.exception_action_size = kernel.remoteCallExceptionActionSize;
     layout.kernel_va_bits = (info.kernelBase >> 40) == 0xffffff ? 39 : 42;
-    layout.proc_pid = RCProcPIDOffset;
     layout.proc_name = layout.kernel_va_bits == 42 ? 0x56d : 0x55c;
-    layout.proc_ro = RCProcROOffset;
-    layout.proc_pid_hash_link = RCProcPIDHashLinkOffset;
-    layout.proc_ro_task = RCProcROTaskOffset;
-    layout.task_threads = RCTaskThreadsOffset;
-    layout.task_itk_space = RCTaskItkSpaceOffset;
     if (layout.thread_mutex_lck_mtx_data < 0x88) {
         return RCFail(error, @"RemoteCall thread offsets are invalid");
     }
     layout.thread_t_tro = layout.thread_mutex_lck_mtx_data - 0x28;
     layout.thread_task_threads = layout.thread_t_tro - 0x10;
-    layout.thread_options = 0xc8;
-    layout.thread_machine_flags = 0x100;
-    layout.thread_machine_kstackptr = 0x150;
     layout.thread_mach_exc_os_reason = layout.thread_task_threads - 0x50;
     layout.thread_mach_exc_code = layout.thread_mach_exc_os_reason + 8;
     layout.thread_mach_exc_subcode = layout.thread_mach_exc_os_reason + 0x10;
-    layout.thread_ro_owner = RCThreadROOwnerOffset;
-    layout.thread_ro_proc = 0x18;
-    layout.thread_ro_task = RCThreadROTaskOffset;
-    layout.thread_ro_exc_actions = RCThreadROTaskOffset + 8;
-    layout.arm_kernel_saved_state_sp = 0x60;
-    layout.ipc_space_table = RCIPCSpaceTableOffset;
-    layout.ipc_entry_object = RCIPCEntryObjectOffset;
-    layout.ipc_entry_size = RCIPCEntrySize;
-    layout.ipc_port_kobject = RCIPCPortKobjectOffset;
     uint64_t selfProc = 0;
     if (!RCResolveProc(&layout, getpid(), &selfProc) || !RCResolveTask(&layout, selfProc, &layout.self_task) || !RCResolveIPC(&layout) ||
         (layout.kernel_va_bits == 42 && !RCResolveSharedCacheSlide(&layout))) {

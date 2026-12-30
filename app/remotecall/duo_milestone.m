@@ -318,14 +318,13 @@ static BOOL RCDyldSlideForAddress(const void* address, intptr_t* slideOut) {
 }
 
 static BOOL RCSetThreadState(mach_port_t machThread, uint64_t kernelThread, RCDuoThreadState* state, NSError** error) {
-    const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
     uint64_t options = 0;
-    if (!RCRead64(kernelThread + o->thread_options, &options, error, @"helper thread options")) return NO;
+    if (!RCRead64(kernelThread + RCThreadOptionsOffset, &options, error, @"helper thread options")) return NO;
     uint64_t marked = options | RCThreadInMachException;
-    if (!RCWrite64(kernelThread + o->thread_options, marked, error, @"helper TH_IN_MACH_EXCEPTION")) return NO;
+    if (!RCWrite64(kernelThread + RCThreadOptionsOffset, marked, error, @"helper TH_IN_MACH_EXCEPTION")) return NO;
     kern_return_t kr = thread_set_state(machThread, ARM_THREAD_STATE64, (thread_state_t)state, ARM_THREAD_STATE64_COUNT);
     NSError* restoreError = nil;
-    BOOL restored = RCWrite64(kernelThread + o->thread_options, options, &restoreError, @"helper thread options restore");
+    BOOL restored = RCWrite64(kernelThread + RCThreadOptionsOffset, options, &restoreError, @"helper thread options restore");
     if (kr != KERN_SUCCESS) {
         if (error) *error = RCError(33, [NSString stringWithFormat:@"thread_set_state failed: 0x%x", kr]);
         return NO;
@@ -340,12 +339,11 @@ static BOOL RCSetThreadState(mach_port_t machThread, uint64_t kernelThread, RCDu
 // Clear TH_IN_MACH_EXCEPTION immediately before replying. XNU then validates
 // and signs the user state on the normal exception-return path.
 static BOOL RCPrepareCrossProcessExceptionReply(uint64_t kernelThread, uint64_t originalOptions, NSString* phase, NSError** error) {
-    const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
     if (originalOptions & RCThreadInMachException) {
         if (error) *error = RCError(109, @"target was already handling a Mach exception before arming");
         return NO;
     }
-    if (!RCWrite64(kernelThread + o->thread_options, originalOptions, error, [phase stringByAppendingString:@" TH_IN_MACH_EXCEPTION clear"]) ||
+    if (!RCWrite64(kernelThread + RCThreadOptionsOffset, originalOptions, error, [phase stringByAppendingString:@" TH_IN_MACH_EXCEPTION clear"]) ||
         !RCQuiesceTransport(180000, error, [@"state-reply-" stringByAppendingString:phase])) {
         return NO;
     }
@@ -654,13 +652,12 @@ static BOOL RCDuoRemoteMessage(RCDuoAddressSpace* space, uint64_t targetThread, 
 }
 
 static BOOL RCDuoEnableNoPtrauthThreadState(uint64_t targetThread, uint64_t originalMachineFlagsWord, NSError** error) {
-    const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
     uint64_t desired = originalMachineFlagsWord | (uint64_t)RCArmMachineThreadDisableUserJOP;
-    if (desired != originalMachineFlagsWord && !RCWrite64(targetThread + o->thread_machine_flags, desired, error, @"target ARM_MACHINE_THREAD_DISABLE_USER_JOP")) {
+    if (desired != originalMachineFlagsWord && !RCWrite64(targetThread + RCThreadMachineFlagsOffset, desired, error, @"target ARM_MACHINE_THREAD_DISABLE_USER_JOP")) {
         return NO;
     }
     uint64_t readback = 0;
-    if (!RCRead64(targetThread + o->thread_machine_flags, &readback, error, @"target machine flags readback") || readback != desired) {
+    if (!RCRead64(targetThread + RCThreadMachineFlagsOffset, &readback, error, @"target machine flags readback") || readback != desired) {
         if (error && !*error) *error = RCError(168, [NSString stringWithFormat:@"target no-ptrauth flag readback mismatch: got=0x%016llx expected=0x%016llx", readback, desired]);
         return NO;
     }
@@ -776,7 +773,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         operationError = RCError(40, @"PID hash target no longer matches live SpringBoard");
         goto cleanup;
     }
-    targetListHead = targetTask + o->task_threads;
+    targetListHead = targetTask + RCTaskThreadsOffset;
     if (!RCReadPointer(targetListHead, &targetThread, &operationError, @"SpringBoard first thread") ||
         !RCReadPointer(targetThread + o->thread_t_tro, &targetTro, &operationError, @"SpringBoard thread_ro") ||
         !RCReadPointer(targetThread + o->thread_task_threads + 8, &targetPrev, &operationError, @"SpringBoard first-thread predecessor") ||
@@ -784,11 +781,11 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         goto cleanup;
     }
     uint64_t troOwner = 0, troProc = 0, troTask = 0;
-    if (!RCReadPointer(targetTro + o->thread_ro_owner, &troOwner, &operationError, @"thread_ro owner") || !RCReadPointer(targetTro + o->thread_ro_proc, &troProc, &operationError, @"thread_ro proc") ||
-        !RCReadPointer(targetTro + o->thread_ro_task, &troTask, &operationError, @"thread_ro task") ||
-        !RCRead64(targetTro + o->thread_ro_exc_actions, &originalActionsPointer, &operationError, @"thread_ro exception actions") ||
-        !RCRead64(targetThread + o->thread_options, &targetOriginalOptions, &operationError, @"target original thread options") ||
-        !RCRead64(targetThread + o->thread_machine_flags, &targetOriginalMachineFlagsWord, &operationError, @"target original machine flags") || troOwner != targetThread || troProc != targetProc ||
+    if (!RCReadPointer(targetTro + RCThreadROOwnerOffset, &troOwner, &operationError, @"thread_ro owner") || !RCReadPointer(targetTro + RCThreadROProcOffset, &troProc, &operationError, @"thread_ro proc") ||
+        !RCReadPointer(targetTro + RCThreadROTaskOffset, &troTask, &operationError, @"thread_ro task") ||
+        !RCRead64(targetTro + RCThreadROActionsOffset, &originalActionsPointer, &operationError, @"thread_ro exception actions") ||
+        !RCRead64(targetThread + RCThreadOptionsOffset, &targetOriginalOptions, &operationError, @"target original thread options") ||
+        !RCRead64(targetThread + RCThreadMachineFlagsOffset, &targetOriginalMachineFlagsWord, &operationError, @"target original machine flags") || troOwner != targetThread || troProc != targetProc ||
         troTask != targetTask || targetPrev != targetListHead || targetCtid == 0) {
         if (!operationError) operationError = RCError(41, @"SpringBoard head-thread snapshot did not match");
         goto cleanup;
@@ -954,10 +951,10 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         uint64_t liveActions = 0;
         if (!RCReadPointer(targetThread + o->thread_t_tro, &liveTargetTro, &operationError, @"live target thread_ro for handler clear") ||
             !RCReadPointer(dummyThread + o->thread_t_tro, &liveDummyTro, &operationError, @"live dummy thread_ro for handler clear") ||
-            !RCReadPointer(liveTargetTro + o->thread_ro_owner, &liveOwner, &operationError, @"live thread_ro owner") ||
-            !RCReadPointer(liveTargetTro + o->thread_ro_proc, &liveProc, &operationError, @"live thread_ro proc") ||
-            !RCReadPointer(liveTargetTro + o->thread_ro_task, &liveTask, &operationError, @"live thread_ro task") ||
-            !RCRead64(liveTargetTro + o->thread_ro_exc_actions, &liveActions, &operationError, @"live thread_ro exception actions") || liveOwner != targetThread || liveProc != targetProc ||
+            !RCReadPointer(liveTargetTro + RCThreadROOwnerOffset, &liveOwner, &operationError, @"live thread_ro owner") ||
+            !RCReadPointer(liveTargetTro + RCThreadROProcOffset, &liveProc, &operationError, @"live thread_ro proc") ||
+            !RCReadPointer(liveTargetTro + RCThreadROTaskOffset, &liveTask, &operationError, @"live thread_ro task") ||
+            !RCRead64(liveTargetTro + RCThreadROActionsOffset, &liveActions, &operationError, @"live thread_ro exception actions") || liveOwner != targetThread || liveProc != targetProc ||
             liveTask != targetTask) {
             if (!operationError) operationError = RCError(170, @"live target thread_ro did not match before handler clear");
             goto cleanup;
@@ -980,10 +977,10 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         uint64_t clearedTro = 0, clearedOwner = 0;
         uint64_t clearedProc = 0, clearedTask = 0, clearedActions = 0;
         if (!RCReadPointer(targetThread + o->thread_t_tro, &clearedTro, &operationError, @"cleared target thread_ro") ||
-            !RCReadPointer(clearedTro + o->thread_ro_owner, &clearedOwner, &operationError, @"cleared thread_ro owner") ||
-            !RCReadPointer(clearedTro + o->thread_ro_proc, &clearedProc, &operationError, @"cleared thread_ro proc") ||
-            !RCReadPointer(clearedTro + o->thread_ro_task, &clearedTask, &operationError, @"cleared thread_ro task") ||
-            !RCRead64(clearedTro + o->thread_ro_exc_actions, &clearedActions, &operationError, @"cleared thread_ro exception actions") || clearedOwner != targetThread || clearedProc != targetProc ||
+            !RCReadPointer(clearedTro + RCThreadROOwnerOffset, &clearedOwner, &operationError, @"cleared thread_ro owner") ||
+            !RCReadPointer(clearedTro + RCThreadROProcOffset, &clearedProc, &operationError, @"cleared thread_ro proc") ||
+            !RCReadPointer(clearedTro + RCThreadROTaskOffset, &clearedTask, &operationError, @"cleared thread_ro task") ||
+            !RCRead64(clearedTro + RCThreadROActionsOffset, &clearedActions, &operationError, @"cleared thread_ro exception actions") || clearedOwner != targetThread || clearedProc != targetProc ||
             clearedTask != targetTask) {
             if (!operationError) operationError = RCError(170, @"target thread_ro did not match after handler clear");
             goto cleanup;
@@ -995,8 +992,8 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         }
         uint64_t restoredMachineFlags = targetOriginalMachineFlagsWord;
         uint64_t machineFlagsReadback = 0;
-        if (!RCWrite64(targetThread + o->thread_machine_flags, restoredMachineFlags, &operationError, @"target machine flags restore") ||
-            !RCRead64(targetThread + o->thread_machine_flags, &machineFlagsReadback, &operationError, @"target machine flags restore readback") || machineFlagsReadback != restoredMachineFlags) {
+        if (!RCWrite64(targetThread + RCThreadMachineFlagsOffset, restoredMachineFlags, &operationError, @"target machine flags restore") ||
+            !RCRead64(targetThread + RCThreadMachineFlagsOffset, &machineFlagsReadback, &operationError, @"target machine flags restore readback") || machineFlagsReadback != restoredMachineFlags) {
             if (!operationError) operationError = RCError(170, @"target machine flags did not restore");
             goto cleanup;
         }
