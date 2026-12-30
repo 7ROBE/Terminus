@@ -196,7 +196,6 @@ BOOL KRWTargetConfigure(const KRWKernelLayout* layout, uint32_t hwxCPUSubtype, K
     configured.remoteCallTROSpillFromFP = layout->remoteCallTROSpillFromFP;
     configured.remoteCallThreadMutexOffset = layout->remoteCallThreadMutexOffset;
     configured.remoteCallThreadCtidOffset = layout->remoteCallThreadCtidOffset;
-    configured.remoteCallThreadIPCActiveOffset = layout->remoteCallThreadIPCActiveOffset;
     configured.remoteCallThreadASTOffset = layout->remoteCallThreadASTOffset;
     configured.remoteCallTaskExcGuardOffset = layout->remoteCallTaskExcGuardOffset;
     configured.remoteCallTaskSharedRegionSlideOffset = layout->remoteCallTaskSharedRegionSlideOffset;

@@ -20,7 +20,6 @@ typedef struct {
     int32_t spillFromFP;
     uint32_t threadMutexOffset;
     uint32_t threadCtidOffset;
-    uint32_t threadIPCActiveOffset;
     uint32_t threadASTOffset;
     uint32_t taskExcGuardOffset;
     uint32_t taskSharedRegionSlideOffset;

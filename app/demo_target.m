@@ -31,7 +31,6 @@ enum {
 
 static RCDemoLayout gLayout;
 static BOOL gLayoutReady;
-static pid_t gSpringBoardPID = -1;
 
 static BOOL RCFail(NSString** error, NSString* message) {
     if (error) *error = message;
@@ -228,7 +227,6 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.tro_spill_from_fp = stack.spillFromFP;
     layout.thread_mutex_lck_mtx_data = stack.threadMutexOffset;
     layout.thread_ctid = stack.threadCtidOffset;
-    layout.thread_ipc_active = stack.threadIPCActiveOffset;
     layout.thread_ast = stack.threadASTOffset;
     layout.task_exc_guard = stack.taskExcGuardOffset;
     layout.task_shared_region_slide = stack.taskSharedRegionSlideOffset;
@@ -251,7 +249,6 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.thread_machine_flags = 0x100;
     layout.thread_machine_kstackptr = 0x150;
     layout.thread_mach_exc_os_reason = layout.thread_task_threads - 0x50;
-    layout.thread_mach_exc_type = layout.thread_mach_exc_os_reason + 4;
     layout.thread_mach_exc_code = layout.thread_mach_exc_os_reason + 8;
     layout.thread_mach_exc_subcode = layout.thread_mach_exc_os_reason + 0x10;
     layout.thread_ro_owner = RCThreadROOwnerOffset;
@@ -263,7 +260,8 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.ipc_entry_object = RCIPCEntryObjectOffset;
     layout.ipc_entry_size = RCIPCEntrySize;
     layout.ipc_port_kobject = RCIPCPortKobjectOffset;
-    if (!RCResolveProc(&layout, getpid(), &layout.self_proc, error) || !RCResolveTask(&layout, layout.self_proc, &layout.self_task, error) || !RCResolveIPC(&layout, error) ||
+    uint64_t selfProc = 0;
+    if (!RCResolveProc(&layout, getpid(), &selfProc, error) || !RCResolveTask(&layout, selfProc, &layout.self_task, error) || !RCResolveIPC(&layout, error) ||
         (layout.target == RCDemoTargetDuo && !RCResolveSharedCacheSlide(&layout, error))) {
         memset(&gLayout, 0, sizeof(gLayout));
         gLayoutReady = NO;
@@ -314,11 +312,6 @@ static BOOL RCPIDNameMatches(pid_t pid, const char* name) {
 
 pid_t RCDemoPIDForName(const char* name) {
     if (!name || !*name) return -1;
-    BOOL springBoard = strcmp(name, "SpringBoard") == 0;
-    if (springBoard && gSpringBoardPID > 1) {
-        if (RCPIDNameMatches(gSpringBoardPID, name)) return gSpringBoardPID;
-        gSpringBoardPID = -1;
-    }
     int bytes = proc_listpids(RCProcAllPIDs, 0, NULL, 0);
     if (bytes > 0) {
         NSMutableData* storage = [NSMutableData dataWithLength:(NSUInteger)bytes];
@@ -329,7 +322,6 @@ pid_t RCDemoPIDForName(const char* name) {
             for (size_t index = 0; index < count; ++index) {
                 if (pids[index] <= 1) continue;
                 if (RCPIDNameMatches(pids[index], name)) {
-                    if (springBoard) gSpringBoardPID = pids[index];
                     return pids[index];
                 }
             }
@@ -341,7 +333,6 @@ pid_t RCDemoPIDForName(const char* name) {
     if (gLayoutReady) {
         for (pid_t pid = 2; pid <= 4096; ++pid) {
             if (!RCPIDNameMatches(pid, name)) continue;
-            if (springBoard) gSpringBoardPID = pid;
             return pid;
         }
     }

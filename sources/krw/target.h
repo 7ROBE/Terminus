@@ -29,7 +29,6 @@ typedef struct {
     uint32_t remoteCallTROSpillFromFP;
     uint32_t remoteCallThreadMutexOffset;
     uint32_t remoteCallThreadCtidOffset;
-    uint32_t remoteCallThreadIPCActiveOffset;
     uint32_t remoteCallThreadASTOffset;
     uint32_t remoteCallTaskExcGuardOffset;
     uint32_t remoteCallTaskSharedRegionSlideOffset;

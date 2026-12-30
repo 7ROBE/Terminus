@@ -295,18 +295,11 @@ static BOOL RCExceptionActionPortsAreClear(uint64_t rawActions, exception_mask_t
     return YES;
 }
 
-static BOOL RCResolveProcByPID(pid_t wanted, uint64_t slide, uint64_t* procOut, NSError** error) {
-    (void)slide;
-    NSString* reason = nil;
-    if (RCDemoResolveProcByPID(wanted, procOut, &reason)) return YES;
-    if (error) *error = RCError(24, reason ?: @"PID lookup failed");
-    return NO;
-}
-
-static BOOL RCResolveProcByName(const char* wanted, uint64_t slide, uint64_t* procOut, pid_t* pidOut, NSError** error) {
+static BOOL RCResolveProcByName(const char* wanted, uint64_t* procOut, pid_t* pidOut, NSError** error) {
     pid_t pid = RCDemoPIDForName(wanted);
-    if (pid <= 1 || !RCResolveProcByPID(pid, slide, procOut, error)) {
-        if (error && !*error) *error = RCError(24, [NSString stringWithFormat:@"process %s was not found", wanted]);
+    NSString* reason = nil;
+    if (pid <= 1 || !RCDemoResolveProcByPID(pid, procOut, &reason)) {
+        if (error) *error = RCError(24, reason ?: [NSString stringWithFormat:@"process %s was not found", wanted]);
         return NO;
     }
     if (pidOut) *pidOut = pid;
@@ -671,9 +664,8 @@ static BOOL RCDuoTranslateSharedCacheAddress(RCDuoAddressSpace* space, uint64_t 
 }
 
 static BOOL RCDuoRemoteDispatch(RCDuoAddressSpace* space, uint64_t targetThread, uint64_t targetOriginalOptions, mach_port_t exceptionPort, RCDuoExceptionMessage* pending, BOOL* pendingActive,
-                                uint64_t function, const uint64_t* arguments, NSUInteger argumentCount, const uint64_t* calleeSavedData, NSUInteger calleeSavedCount, uint64_t* result,
-                                krw_log_block_t logger, NSError** error, NSString* label) {
-    if (!*pendingActive || !function || argumentCount > 8 || calleeSavedCount > 10) {
+                                uint64_t function, const uint64_t* arguments, NSUInteger argumentCount, uint64_t* result, krw_log_block_t logger, NSError** error, NSString* label) {
+    if (!*pendingActive || !function || argumentCount > 8) {
         if (error) *error = RCError(160, [NSString stringWithFormat:@"invalid remote dispatch %@", label]);
         return NO;
     }
@@ -692,7 +684,6 @@ static BOOL RCDuoRemoteDispatch(RCDuoAddressSpace* space, uint64_t targetThread,
     state.lr = UINT64_C(0x401);
     memset(state.x, 0, 8 * sizeof(state.x[0]));
     for (NSUInteger index = 0; index < argumentCount; ++index) state.x[index] = arguments[index];
-    for (NSUInteger index = 0; index < calleeSavedCount; ++index) state.x[19 + index] = calleeSavedData[index];
 
     if (!RCPrepareCrossProcessExceptionReply(targetThread, targetOriginalOptions, label, logger, error) || !RCReplyException(pending, &state, error, label)) {
         return NO;
@@ -746,7 +737,7 @@ static BOOL RCDuoRemoteMessage(RCDuoAddressSpace* space, uint64_t targetThread, 
         if (error) *error = RCError(165, [NSString stringWithFormat:@"selector translation failed for %s", selector]);
         return NO;
     }
-    return RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, objcMsgSend, arguments, 2 + argumentCount, NULL, 0, result, logger, error,
+    return RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, objcMsgSend, arguments, 2 + argumentCount, result, logger, error,
                                [NSString stringWithFormat:@"objc:%s", selector]);
 }
 
@@ -793,7 +784,7 @@ static BOOL RCDuoRunOverlay(RCDuoAddressSpace* space, uint64_t targetThread, uin
     /* difftime returns the window level in floating-point register d0.
      * The following Objective-C call consumes that value without changing it. */
     uint64_t arguments[2] = {1000000, 0};
-    if (!RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, difftimeFn, arguments, 2, NULL, 0, NULL, logger, error, @"window-level") ||
+    if (!RCDuoRemoteDispatch(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, difftimeFn, arguments, 2, NULL, logger, error, @"window-level") ||
         !RCDuoRemoteMessage(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, objcMsgSend, window, "setWindowLevel:", 0, 0, 0, 0, 0, NULL, logger, error) ||
         !RCDuoRemoteMessage(space, targetThread, targetOriginalOptions, exceptionPort, pending, pendingActive, objcMsgSend, window, "setHidden:", 1, 0, 0, 0, 0, NULL, logger, error)) {
         return NO;
@@ -829,10 +820,9 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
     NSError* operationError = nil;
     NSString* taskReason = nil;
-    mach_port_t selfThreadMach = MACH_PORT_NULL;
     mach_port_t dummyThreadMach = MACH_PORT_NULL;
     mach_port_t exceptionPort = MACH_PORT_NULL;
-    uint64_t selfProc = 0, selfTask = 0, selfThread = 0;
+    uint64_t selfTask = 0;
     uint64_t targetProc = 0, targetTask = 0, targetThread = 0, targetTro = 0;
     uint64_t targetListHead = 0, targetPrev = 0;
     uint32_t targetCtid = 0;
@@ -866,11 +856,11 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
 
     RCLog(logger, @"RC DUO BEGIN slide=0x%016llx", info.kernelSlide);
     pid_t springBoardPID = -1;
-    if (!RCResolveProcByPID(getpid(), info.kernelSlide, &selfProc, &operationError)) goto cleanup;
-    if (!RCResolveProcByName("SpringBoard", info.kernelSlide, &targetProc, &springBoardPID, &operationError)) {
+    selfTask = o->self_task;
+    if (!RCResolveProcByName("SpringBoard", &targetProc, &springBoardPID, &operationError)) {
         goto cleanup;
     }
-    if (!RCDemoResolveTaskForProc(selfProc, &selfTask, &taskReason) || !RCDemoResolveTaskForProc(targetProc, &targetTask, &taskReason)) {
+    if (!RCDemoResolveTaskForProc(targetProc, &targetTask, &taskReason)) {
         operationError = RCError(24, taskReason ?: @"process task lookup failed");
         goto cleanup;
     }
@@ -878,8 +868,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
         !RCRead32(targetTask + o->task_shared_region_slide, &targetSharedCacheSlide, &operationError, @"remote-call target shared-cache slide")) {
         goto cleanup;
     }
-    selfThreadMach = mach_thread_self();
-    if (!MACH_PORT_VALID(selfThreadMach) || !RCResolvePortKobject(selfTask, selfThreadMach, &selfThread, &operationError)) goto cleanup;
 
     if (RCDemoPIDForName("SpringBoard") != springBoardPID) {
         operationError = RCError(40, @"PID hash target no longer matches live SpringBoard");
@@ -995,11 +983,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     void* getpidSymbol = dlsym(RTLD_DEFAULT, "getpid");
     if (!getpidSymbol) {
         operationError = RCError(45, @"dlsym(getpid) failed");
-        goto cleanup;
-    }
-    intptr_t getpidSlide = 0;
-    if (!RCDyldSlideForAddress(getpidSymbol, &getpidSlide) || getpidSlide < 0 || (uint64_t)getpidSlide > UINT32_MAX || (uint32_t)getpidSlide != selfSharedCacheSlide) {
-        operationError = RCError(45, [NSString stringWithFormat:@"local shared-cache slide mismatch: dyld=0x%llx task=0x%x", (uint64_t)getpidSlide, selfSharedCacheSlide]);
         goto cleanup;
     }
     addressSpace.localSharedCacheSlide = selfSharedCacheSlide;
@@ -1324,9 +1307,6 @@ cleanup:
     BOOL helperReleaseSafe = postTargetQuiesced;
     if (!targetParked && !helperReleaseSafe && MACH_PORT_VALID(dummyThreadMach)) {
         helperReleaseSafe = RCQuiesceTransport(180000, logger, NULL, @"cleanup-helpers");
-    }
-    if (MACH_PORT_VALID(selfThreadMach)) {
-        mach_port_deallocate(mach_task_self(), selfThreadMach);
     }
     if (MACH_PORT_VALID(dummyThreadMach)) {
         if (dummyMutexSafe && helperReleaseSafe) {

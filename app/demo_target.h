@@ -19,7 +19,6 @@ typedef struct {
     uint64_t pid_hash_descriptor;
     uint64_t tro_lock_return;
     int32_t tro_spill_from_fp;
-    uint64_t self_proc;
     uint64_t self_task;
 
     uint32_t proc_pid;
@@ -41,10 +40,8 @@ typedef struct {
     uint32_t thread_mutex_lck_mtx_data;
     uint32_t thread_ctid;
     uint32_t thread_mach_exc_os_reason;
-    uint32_t thread_mach_exc_type;
     uint32_t thread_mach_exc_code;
     uint32_t thread_mach_exc_subcode;
-    uint32_t thread_ipc_active;
     uint32_t thread_ast;
 
     uint32_t thread_ro_owner;

@@ -27,9 +27,9 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
             return KRWAPISetError(KRWStatusInvalidArgument, @"missing RemoteCall layout output");
         }
         if (!context.primitiveActive || context->_target.remoteCallTROLockReturn == 0 || spill == 0 || context->_target.remoteCallThreadMutexOffset == 0 ||
-            context->_target.remoteCallThreadCtidOffset == 0 || context->_target.remoteCallThreadIPCActiveOffset == 0 || context->_target.remoteCallThreadASTOffset == 0 ||
-            context->_target.remoteCallTaskExcGuardOffset == 0 || ((context->_target.staticKernelBase >> 40) != 0xffffff && context->_target.remoteCallTaskSharedRegionSlideOffset == 0) ||
-            context->_target.remoteCallExceptionActionSize == 0 || __builtin_add_overflow(context->_target.remoteCallTROLockReturn, context.slide, &runtime)) {
+            context->_target.remoteCallThreadCtidOffset == 0 || context->_target.remoteCallThreadASTOffset == 0 || context->_target.remoteCallTaskExcGuardOffset == 0 ||
+            ((context->_target.staticKernelBase >> 40) != 0xffffff && context->_target.remoteCallTaskSharedRegionSlideOffset == 0) || context->_target.remoteCallExceptionActionSize == 0 ||
+            __builtin_add_overflow(context->_target.remoteCallTROLockReturn, context.slide, &runtime)) {
             return KRWAPISetError(KRWStatusNotReady, @"resolved RemoteCall stack layout is unavailable");
         }
         *layout = (KRWRemoteCallStackLayout){
@@ -37,7 +37,6 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
             .spillFromFP = spill,
             .threadMutexOffset = context->_target.remoteCallThreadMutexOffset,
             .threadCtidOffset = context->_target.remoteCallThreadCtidOffset,
-            .threadIPCActiveOffset = context->_target.remoteCallThreadIPCActiveOffset,
             .threadASTOffset = context->_target.remoteCallThreadASTOffset,
             .taskExcGuardOffset = context->_target.remoteCallTaskExcGuardOffset,
             .taskSharedRegionSlideOffset = context->_target.remoteCallTaskSharedRegionSlideOffset,

@@ -179,16 +179,15 @@ int krw_offsets_validate(const KRWKernelLayout* layout, char* reason, size_t rea
 }
 
 static void SetRemoteOffsets(KRWKernelLayout* layout, uint8_t family) {
-    static const uint16_t fields[][5] = {
-        [KRWRemoteA13] = {0x430, 0x4d8, 0x423, 0x424, 0x5ec}, [KRWRemoteA14] = {0x430, 0x4e0, 0x423, 0x424, 0x5f4}, [KRWRemote438] = {0x438, 0x4e8, 0x42b, 0x42c, 0x614},
-        [KRWRemote440] = {0x440, 0x4f0, 0x433, 0x434, 0x614}, [KRWRemote448] = {0x448, 0x4f8, 0x43b, 0x43c, 0x614}, [KRWRemote450] = {0x450, 0x500, 0x443, 0x444, 0x614},
+    static const uint16_t fields[][4] = {
+        [KRWRemoteA13] = {0x430, 0x4d8, 0x424, 0x5ec}, [KRWRemoteA14] = {0x430, 0x4e0, 0x424, 0x5f4}, [KRWRemote438] = {0x438, 0x4e8, 0x42c, 0x614},
+        [KRWRemote440] = {0x440, 0x4f0, 0x434, 0x614}, [KRWRemote448] = {0x448, 0x4f8, 0x43c, 0x614}, [KRWRemote450] = {0x450, 0x500, 0x444, 0x614},
     };
     layout->remoteCallTROSpillFromFP = (uint32_t)-72;
     layout->remoteCallThreadMutexOffset = fields[family][0];
     layout->remoteCallThreadCtidOffset = fields[family][1];
-    layout->remoteCallThreadIPCActiveOffset = fields[family][2];
-    layout->remoteCallThreadASTOffset = fields[family][3];
-    layout->remoteCallTaskExcGuardOffset = fields[family][4];
+    layout->remoteCallThreadASTOffset = fields[family][2];
+    layout->remoteCallTaskExcGuardOffset = fields[family][3];
     layout->remoteCallExceptionActionSize = 0x20;
 }
 
