@@ -260,18 +260,9 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
     return [self socketCarrierReadAtAddress:address output:output size:size];
 }
 
-- (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size {
-    return [self socketCarrierWriteAtAddress:address input:input size:size];
-}
-
 - (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout {
     if ([_transport drainPendingUnloadsWithTimeout:timeout]) return YES;
     return [self fail:_transport.errorMessage];
-}
-
-- (BOOL)teardown {
-    if (_socket.active && ![self closeStableSocketCarrier]) return NO;
-    return YES;
 }
 
 @end

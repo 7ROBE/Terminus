@@ -52,7 +52,6 @@ static BOOL host_statistics_succeeded(host_flavor_t flavor, mach_msg_type_number
 }
 
 @interface KRWContext (BulkSessionPrivate)
-- (BOOL)bulkReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size;
 - (BOOL)setBulkReadDataPointer:(uint64_t)value forceExact:(BOOL)forceExact;
 - (BOOL)copyBulkReadAcknowledgedPointer:(uint64_t*)value;
 - (BOOL)waitForBulkReadDataPointer:(uint64_t)value;
@@ -208,12 +207,8 @@ static BOOL host_statistics_succeeded(host_flavor_t flavor, mach_msg_type_number
         return [self fail:@"bulk read requested without an open session"];
     }
     if (size == 0) return YES;
-    if (!output || !krw_is_kernel_address(address)) {
+    if (!output || !krw_is_kernel_range(address, size)) {
         return [self fail:@"bulk read received an invalid kernel range"];
-    }
-    uint64_t requestedEnd = 0;
-    if (__builtin_add_overflow(address, (uint64_t)size - 1, &requestedEnd) || !krw_is_kernel_address(requestedEnd)) {
-        return [self fail:@"bulk read kernel range overflow"];
     }
     uint8_t* destination = output;
     uint64_t cursor = address;

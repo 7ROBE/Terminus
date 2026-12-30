@@ -46,8 +46,6 @@ typedef struct {
     // A composed exact write clears one 8-byte target before the max store.
     // The caller must keep that target quiescent between both model loads.
     BOOL transientZeroWrite;
-    // Some confirmed carriers return a live program after their mapped store.
-    BOOL acceptsCompletedLoad;
     uint32_t aneSubtype;
     uint32_t writeLowPlane;
     uint32_t writeHighPlane;

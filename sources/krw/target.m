@@ -15,7 +15,6 @@ typedef struct {
     uint8_t subtype;
     uint8_t redirect;
     BOOL transientZero;
-    BOOL completedLoad;
     const KRWModelTemplate* zeroTemplate;
     const KRWZeroMapLayout* zeroLayout;
     const char* cloneArchitecture;
@@ -32,21 +31,21 @@ static const KRWModelTemplate kZeroS9 = {"zero_s9_template", 65536, "9c04e4cff00
 // The live ANE subtype and the exact kernel's map geometry select one sealed
 // carrier set. A missing pair is unsupported and stops before ANE starts.
 static const KRWCarrierPlan kPlans[] = {
-    {.subtype = 3, .redirect = 0, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroH12, .zeroLayout = &krw_zero_h12_layout, .cloneArchitecture = "h12"},
-    {.subtype = 4, .redirect = 0, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
-    {.subtype = 4, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = "h13"},
-    {.subtype = 5, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
-    {.subtype = 5, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
-    {.subtype = 6, .redirect = 0, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
-    {.subtype = 6, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroS6, .zeroLayout = &krw_zero_s6_layout, .cloneArchitecture = NULL},
-    {.subtype = 7, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
-    {.subtype = 7, .redirect = 1, .transientZero = YES, .completedLoad = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
-    {.subtype = 9, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroS9, .zeroLayout = &krw_zero_s9_layout, .cloneArchitecture = NULL},
-    {.subtype = 9, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
-    {.subtype = 10, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
-    {.subtype = 10, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
-    {.subtype = 11, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
-    {.subtype = 11, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 3, .redirect = 0, .transientZero = YES, .zeroTemplate = &kZeroH12, .zeroLayout = &krw_zero_h12_layout, .cloneArchitecture = "h12"},
+    {.subtype = 4, .redirect = 0, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 4, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = "h13"},
+    {.subtype = 5, .redirect = 0, .transientZero = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 5, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 6, .redirect = 0, .transientZero = YES, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 6, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroS6, .zeroLayout = &krw_zero_s6_layout, .cloneArchitecture = NULL},
+    {.subtype = 7, .redirect = 0, .transientZero = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 7, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 9, .redirect = 0, .transientZero = NO, .zeroTemplate = &kZeroS9, .zeroLayout = &krw_zero_s9_layout, .cloneArchitecture = NULL},
+    {.subtype = 9, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 10, .redirect = 0, .transientZero = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 10, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 11, .redirect = 0, .transientZero = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 11, .redirect = 1, .transientZero = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
 };
 
 static BOOL target_fail(NSString* _Nullable* _Nullable errorMessage, NSString* message) {
@@ -113,7 +112,6 @@ BOOL krw_target_configure(const KRWKernelLayout* layout, uint32_t aneSubtype, KR
     }
     KRWTarget configured = {
         .transientZeroWrite = plan->transientZero,
-        .acceptsCompletedLoad = plan->completedLoad,
         .zeroMapLayout = *plan->zeroLayout,
         .cloneArchitecture = plan->cloneArchitecture,
         .aneSubtype = aneSubtype,

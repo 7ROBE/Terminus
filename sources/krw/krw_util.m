@@ -9,6 +9,12 @@ BOOL krw_is_kernel_address(uint64_t address) {
     return (normalized & 0xffff800000000000ULL) == 0xffff800000000000ULL;
 }
 
+BOOL krw_is_kernel_range(uint64_t address, size_t size) {
+    if (size == 0) return YES;
+    uint64_t last = 0;
+    return krw_is_kernel_address(address) && !__builtin_add_overflow(address, (uint64_t)size - 1, &last) && krw_is_kernel_address(last);
+}
+
 uint64_t krw_canonical_pointer(uint64_t raw, uint32_t bits) {
     if (bits != 39 && bits != 42) return 0;
     uint64_t mask = (UINT64_C(1) << bits) - 1;

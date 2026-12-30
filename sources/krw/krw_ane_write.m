@@ -29,6 +29,14 @@ static const uint64_t kExactLogBufferOffset = 0x29d0ULL;
 static const uint64_t kExactLogRecordSize = 0x30ULL;
 static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
 
+static BOOL completed_load(KRWModelLoadResult* result) {
+    return result && !result.exceptionRaised && result.loaded && result.programHandle != 0;
+}
+
+static BOOL completed_load_with_shape(KRWModelLoadResult* result, uint32_t inputs, uint32_t outputs) {
+    return completed_load(result) && result.numInputs == inputs && result.numOutputs == outputs;
+}
+
 @interface KRWContext (ANEWritePrivate)
 - (BOOL)validateAlignedWriteAddress:(uint64_t)address;
 - (BOOL)expectedFailResult:(KRWModelLoadResult*)result op:(NSString*)op;
@@ -99,8 +107,7 @@ static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
     if (loadResult) *loadResult = nil;
     if (![self validateAlignedWriteAddress:address]) return NO;
     if (_target.zeroMapLayout.pairCount == 2 && ![self prepareZeroRedirectScratch]) return NO;
-    if (_zeroTemplate.length != _target.zeroWrite.size || _target.zeroMapLayout.pairCount != _target.zeroMapLayout.pairCount || _target.zeroMapLayout.pairCount == 0 ||
-        _target.zeroMapLayout.pairCount > 2) {
+    if (_zeroTemplate.length != _target.zeroWrite.size || _target.zeroMapLayout.pairCount == 0 || _target.zeroMapLayout.pairCount > KRWMaximumZeroMapPairs) {
         return [self fail:@"zero64 template layout is unavailable"];
     }
     uint64_t encoded = 0;
@@ -126,12 +133,12 @@ static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
     KRWModelLoadResult* result = [_transport loadModelData:model operation:@"zero"];
     if (!result) return [self fail:_transport.errorMessage ?: @"zero64 transport failure"];
     // Completed native graphs must match their confirmed input/output shape.
-    BOOL h12Completed = _target.aneSubtype == 3 && _target.zeroMapLayout.pairCount == 1 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 8 &&
-                        result.numOutputs == 1 && !result.loadError;
-    const BOOL s6Completed = _target.aneSubtype == 6 && _target.zeroMapLayout.pairCount == 1 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 10 &&
-                             result.numOutputs == 1 && !result.loadError;
-    const BOOL h13Completed = _target.aneSubtype == 4 && _target.zeroMapLayout.pairCount == 2 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && !result.loadError;
-    const BOOL confirmedCompleted = _target.acceptsCompletedLoad && !result.exceptionRaised && result.loaded && result.programHandle != 0 && !result.loadError;
+    const BOOL cleanCompletion = !result.loadError;
+    const BOOL h12Completed = _target.aneSubtype == 3 && _target.zeroMapLayout.pairCount == 1 && cleanCompletion && completed_load_with_shape(result, 8, 1);
+    const BOOL s6Completed = _target.aneSubtype == 6 && _target.zeroMapLayout.pairCount == 1 && cleanCompletion && completed_load_with_shape(result, 10, 1);
+    const BOOL h13Completed = _target.aneSubtype == 4 && _target.zeroMapLayout.pairCount == 2 && cleanCompletion && completed_load(result);
+    // The H16 redirect carrier is the only other plan confirmed to complete.
+    const BOOL confirmedCompleted = _target.aneSubtype == 7 && _target.zeroMapLayout.pairCount == 2 && cleanCompletion && completed_load(result);
     if (!h12Completed && !s6Completed && !h13Completed && !confirmedCompleted && ![self expectedFailResult:result op:@"zero64"]) return NO;
     if (loadResult) *loadResult = result;
     return YES;
@@ -139,9 +146,8 @@ static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
 
 - (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(KRWModelLoadResult* _Nullable* _Nullable)loadResult {
     if (loadResult) *loadResult = nil;
-    uint64_t last = 0;
     if (!self.ready) return [self fail:@"krw not initialized"];
-    if (!krw_is_kernel_address(address) || __builtin_add_overflow(address, 7ULL, &last) || !krw_is_kernel_address(last)) {
+    if (!krw_is_kernel_range(address, sizeof(uint64_t))) {
         return [self fail:[NSString stringWithFormat:@"max-write address is not a canonical eight-byte window: %@", krw_hex(address)]];
     }
     if (_target.writeLowPlane == 0 || _target.writeHighPlane == 0) {
@@ -161,9 +167,9 @@ static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
     }
     KRWModelLoadResult* result = [_transport loadModelData:model operation:@"max"];
     if (!result) return [self fail:_transport.errorMessage ?: @"write64_max transport failure"];
-    BOOL redirectCompleted = _target.zeroMapLayout.pairCount == 2 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 7 && result.numOutputs == 1;
-    const BOOL s6Completed =
-        _target.aneSubtype == 6 && _target.writeLowPlane == 93 && !result.exceptionRaised && result.loaded && result.programHandle != 0 && result.numInputs == 7 && result.numOutputs == 1;
+    const BOOL shapedCompletion = completed_load_with_shape(result, 7, 1);
+    const BOOL redirectCompleted = _target.zeroMapLayout.pairCount == 2 && shapedCompletion;
+    const BOOL s6Completed = _target.aneSubtype == 6 && _target.writeLowPlane == 93 && shapedCompletion;
     if (!redirectCompleted && !s6Completed && ![self expectedFailResult:result op:@"write64_max"]) return NO;
     if (loadResult) *loadResult = result;
     return YES;
@@ -294,7 +300,7 @@ static const uint64_t kExactScratchEndOffset = 0x2fe8ULL;
 - (BOOL)write64ExactAtAddress:(uint64_t)address value:(uint64_t)value {
     if (![self validateAlignedWriteAddress:address]) return NO;
     uint64_t targetEnd = 0;
-    if (__builtin_add_overflow(address, 8ULL, &targetEnd) || !krw_is_kernel_address(targetEnd - 1)) {
+    if (!krw_is_kernel_range(address, sizeof(uint64_t)) || __builtin_add_overflow(address, sizeof(uint64_t), &targetEnd)) {
         return [self fail:@"write64_exact target window overflow"];
     }
     const BOOL h12DirectZero = _target.aneSubtype == 3 && value == 0;

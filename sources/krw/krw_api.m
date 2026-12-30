@@ -7,10 +7,6 @@ static NSString* g_last_error = @"";
 static const NSTimeInterval kTransportQuiesceTimeout = 180.0;
 static int set_error(KRWStatus status, NSString* message);
 
-static void clear_error(void) {
-    g_last_error = @"";
-}
-
 // Initialization can fail after a temporary read session redirects a cache,
 // after ANE work starts, or after the socket carrier owns kernel state. Restore
 // cache pointers, drain ANE work, then release the selected carrier in that
@@ -25,7 +21,7 @@ static BOOL cleanup_context(NSString** details) {
         if (details) *details = [NSString stringWithFormat:@"transport: %@", g_ctx.errorMessage];
         return NO;
     }
-    if (![g_ctx teardown]) {
+    if (![g_ctx closeStableSocketCarrier]) {
         if (details) *details = [NSString stringWithFormat:@"carrier: %@", g_ctx.errorMessage];
         return NO;
     }
@@ -56,8 +52,7 @@ static int validate_buffer(uint64_t address, const void* buffer, size_t size, NS
     if (!buffer) {
         return set_error(KRWStatusInvalidArgument, [NSString stringWithFormat:@"%@ buffer is null", operation]);
     }
-    uint64_t end = 0;
-    if (!krw_is_kernel_address(address) || __builtin_add_overflow(address, (uint64_t)size - 1, &end) || !krw_is_kernel_address(end)) {
+    if (!krw_is_kernel_range(address, size)) {
         return set_error(KRWStatusOutOfRange, [NSString stringWithFormat:@"%@ range %@+0x%zx is not canonical kernel memory", operation, krw_hex(address), size]);
     }
     return KRWStatusOK;
@@ -121,7 +116,7 @@ int krw_kwrite64(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
         int status = validate_buffer(address, &value, sizeof(value), @"kwrite64");
         if (status != KRWStatusOK || (address & 7)) return status != KRWStatusOK ? status : set_error(KRWStatusInvalidArgument, @"kwrite64 address is not aligned");
-        if (![g_ctx writeAtAddress:address input:&value size:sizeof(value)]) {
+        if (![g_ctx socketCarrierWriteAtAddress:address input:&value size:sizeof(value)]) {
             return set_error(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwrite64 %@ failed: %@", krw_hex(address), g_ctx.errorMessage]);
         }
         g_last_error = @"";
@@ -159,7 +154,9 @@ int krw_resolved_layout(KRWKernelLayout* layout) {
 
 int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
-        if (!g_ctx.primitiveActive || ![g_ctx isStableSocketCarrierActive]) return set_error(KRWStatusNotReady, @"no-readback write requires the socket carrier");
+        int status = validate_buffer(address, &value, sizeof(value), @"no-readback write");
+        if (status != KRWStatusOK) return status;
+        if (![g_ctx isStableSocketCarrierActive]) return set_error(KRWStatusNotReady, @"no-readback write requires the socket carrier");
         if (address & 7) return set_error(KRWStatusInvalidArgument, @"no-readback write address is not aligned");
         if (![g_ctx socketCarrierStoreChunkAtAddress:address input:&value size:sizeof(value)]) {
             return set_error(KRWStatusPrimitiveFailed, g_ctx.errorMessage);

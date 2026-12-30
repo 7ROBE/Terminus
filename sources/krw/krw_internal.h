@@ -90,9 +90,7 @@ typedef struct {
 
 - (BOOL)fail:(NSString*)message;
 - (BOOL)activatePrimitive;
-- (BOOL)teardown;
 - (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size;
-- (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size;
 - (BOOL)beginBulkReadSession;
 - (BOOL)bulkReadAtAddress:(uint64_t)address output:(void*)output size:(size_t)size;
 - (BOOL)write64MaxAtAddress:(uint64_t)address value:(uint64_t)value loadResult:(KRWModelLoadResult* _Nullable* _Nullable)loadResult;
