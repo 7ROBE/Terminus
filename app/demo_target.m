@@ -189,19 +189,20 @@ static BOOL RCResolveSharedCacheSlide(RCDemoLayout* layout) {
 
 BOOL RCDemoResolveTarget(NSString** error) {
     RCDemoLayout layout = {0};
-    KRWRemoteCallStackLayout stack = {0};
+    KRWKernelLayout kernel = {0};
     KRWInfo info = krw_info();
-    if (!krw_is_ready() || info.kernelBase == 0 || krw_pid_hash_descriptor(&layout.pid_hash_descriptor) != KRWStatusOK || krw_remotecall_stack_layout(&stack) != KRWStatusOK) {
+    if (!krw_is_ready() || !info.kernelBase || krw_resolved_layout(&kernel) != KRWStatusOK ||
+        __builtin_add_overflow(kernel.socketPIDHashDescriptor, info.kernelSlide, &layout.pid_hash_descriptor) ||
+        __builtin_add_overflow(kernel.remoteCallTROLockReturn, info.kernelSlide, &layout.tro_lock_return)) {
         return RCFail(error, @"KRW has no resolved process or RemoteCall code layout");
     }
-    layout.tro_lock_return = stack.lockReturn;
-    layout.tro_spill_from_fp = stack.spillFromFP;
-    layout.thread_mutex_lck_mtx_data = stack.threadMutexOffset;
-    layout.thread_ctid = stack.threadCtidOffset;
-    layout.thread_ast = stack.threadASTOffset;
-    layout.task_exc_guard = stack.taskExcGuardOffset;
-    layout.task_shared_region_slide = stack.taskSharedRegionSlideOffset;
-    layout.exception_action_size = stack.exceptionActionSize;
+    layout.tro_spill_from_fp = (int32_t)kernel.remoteCallTROSpillFromFP;
+    layout.thread_mutex_lck_mtx_data = kernel.remoteCallThreadMutexOffset;
+    layout.thread_ctid = kernel.remoteCallThreadCtidOffset;
+    layout.thread_ast = kernel.remoteCallThreadASTOffset;
+    layout.task_exc_guard = kernel.remoteCallTaskExcGuardOffset;
+    layout.task_shared_region_slide = kernel.remoteCallTaskSharedRegionSlideOffset;
+    layout.exception_action_size = kernel.remoteCallExceptionActionSize;
     layout.kernel_va_bits = (info.kernelBase >> 40) == 0xffffff ? 39 : 42;
     layout.proc_pid = RCProcPIDOffset;
     layout.proc_name = layout.kernel_va_bits == 42 ? 0x56d : 0x55c;
@@ -210,10 +211,10 @@ BOOL RCDemoResolveTarget(NSString** error) {
     layout.proc_ro_task = RCProcROTaskOffset;
     layout.task_threads = RCTaskThreadsOffset;
     layout.task_itk_space = RCTaskItkSpaceOffset;
-    if (stack.threadMutexOffset < 0x88) {
+    if (layout.thread_mutex_lck_mtx_data < 0x88) {
         return RCFail(error, @"RemoteCall thread offsets are invalid");
     }
-    layout.thread_t_tro = stack.threadMutexOffset - 0x28;
+    layout.thread_t_tro = layout.thread_mutex_lck_mtx_data - 0x28;
     layout.thread_task_threads = layout.thread_t_tro - 0x10;
     layout.thread_options = 0xc8;
     layout.thread_machine_flags = 0x100;

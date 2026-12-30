@@ -170,38 +170,11 @@ NSString* krw_last_error(void) {
 
 #pragma mark - Demo operations
 
-int krw_pid_hash_descriptor(uint64_t* address) {
+int krw_resolved_layout(KRWKernelLayout* layout) {
     @synchronized(KRWContext.class) {
-        uint64_t runtime = 0;
-        if (!address) return KRWAPISetError(KRWStatusInvalidArgument, @"missing PID-hash output");
-        if (!gContext.primitiveActive || !gContext->_layout.socketPIDHashDescriptor || __builtin_add_overflow(gContext->_layout.socketPIDHashDescriptor, gContext.slide, &runtime)) {
-            return KRWAPISetError(KRWStatusNotReady, @"resolved PID-hash descriptor is unavailable");
-        }
-        *address = runtime;
-        KRWAPIClearError();
-        return KRWStatusOK;
-    }
-}
-
-int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
-    @synchronized(KRWContext.class) {
-        uint64_t runtime = 0;
-        int32_t spill = gContext ? (int32_t)gContext->_layout.remoteCallTROSpillFromFP : 0;
-        if (!layout) return KRWAPISetError(KRWStatusInvalidArgument, @"missing RemoteCall layout output");
-        if (!gContext.primitiveActive || !gContext->_layout.remoteCallTROLockReturn || !spill || !gContext->_layout.remoteCallThreadMutexOffset || !gContext->_layout.remoteCallThreadCtidOffset ||
-            !gContext->_layout.remoteCallThreadASTOffset || !gContext->_layout.remoteCallTaskExcGuardOffset ||
-            ((gContext->_layout.staticKernelBase >> 40) != 0xffffff && !gContext->_layout.remoteCallTaskSharedRegionSlideOffset) || !gContext->_layout.remoteCallExceptionActionSize ||
-            __builtin_add_overflow(gContext->_layout.remoteCallTROLockReturn, gContext.slide, &runtime)) {
-            return KRWAPISetError(KRWStatusNotReady, @"resolved RemoteCall layout is unavailable");
-        }
-        *layout = (KRWRemoteCallStackLayout){runtime,
-                                            spill,
-                                            gContext->_layout.remoteCallThreadMutexOffset,
-                                            gContext->_layout.remoteCallThreadCtidOffset,
-                                            gContext->_layout.remoteCallThreadASTOffset,
-                                            gContext->_layout.remoteCallTaskExcGuardOffset,
-                                            gContext->_layout.remoteCallTaskSharedRegionSlideOffset,
-                                            gContext->_layout.remoteCallExceptionActionSize};
+        if (!layout) return KRWAPISetError(KRWStatusInvalidArgument, @"missing resolved-layout output");
+        if (!gContext.primitiveActive) return KRWAPISetError(KRWStatusNotReady, @"resolved layout is unavailable");
+        *layout = gContext->_layout;
         KRWAPIClearError();
         return KRWStatusOK;
     }
