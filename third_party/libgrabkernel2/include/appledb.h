@@ -1,17 +1,9 @@
-//
-//  appledb.h
-//  libgrabkernel2
-//
-//  Created by Dhinak G on 3/4/24.
-//
-
-#ifndef appledb_h
-#define appledb_h
+#ifndef TERMINUS_APPLEDB_H
+#define TERMINUS_APPLEDB_H
 
 #import <Foundation/Foundation.h>
 
-NSString *getFirmwareURLFor(NSString *osStr, NSString *build, NSString *modelIdentifier, bool *isOTA);
-NSString *getFirmwareURL(bool *isOTA);
+NSString *AppleDBFirmwareURL(NSString *os, NSString *build,
+                             NSString *machine, BOOL *isOTA);
 
-#endif /* appledb_h */
-
+#endif
