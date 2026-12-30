@@ -242,9 +242,8 @@ BOOL krw_duo_worker_io_quarantined(void) {
 }
 
 static BOOL RCRead(uint64_t address, void* value, size_t size, NSError** error, NSString* label) {
-    NSError* workerError = nil;
-    if (gRCDuoWorkerIO && RCDuoWorkerIORead(gRCDuoWorkerIO, address, value, size, &workerError)) return YES;
-    if (error) *error = RCError(71, [NSString stringWithFormat:@"%@ worker read at 0x%016llx failed: %@", label, address, workerError.localizedDescription ?: @"worker unavailable"]);
+    if (krw_kreadbuf(address, value, size) == KRWStatusOK) return YES;
+    if (error) *error = RCError(71, [NSString stringWithFormat:@"%@ read at 0x%016llx failed: %@", label, address, krw_last_error()]);
     return NO;
 }
 
@@ -257,24 +256,18 @@ static BOOL RCRead32(uint64_t address, uint32_t* value, NSError** error, NSStrin
 }
 
 static BOOL RCWrite64(uint64_t address, uint64_t value, NSError** error, NSString* label) {
-    NSError* workerError = nil;
-    if (gRCDuoWorkerIO && RCDuoWorkerIOWrite64(gRCDuoWorkerIO, address, value, &workerError)) return YES;
-    if (error) *error = RCError(72, [NSString stringWithFormat:@"%@ worker write at 0x%016llx failed: %@", label, address, workerError.localizedDescription ?: @"worker unavailable"]);
+    if (krw_kwrite64_exact(address, value) == KRWStatusOK) return YES;
+    if (error) *error = RCError(72, [NSString stringWithFormat:@"%@ write at 0x%016llx failed: %@", label, address, krw_last_error()]);
     return NO;
-}
-
-static BOOL RCWriteMonotonicMax64(uint64_t address, uint64_t value, NSError** error, NSString* label) {
-    return RCWrite64(address, value, error, label);
 }
 
 static BOOL RCQuiesceTransport(uint32_t timeoutMs, krw_log_block_t logger, NSError** error, NSString* phase) {
     RCLog(logger, @"RC DUO IO phase=transport-quiesce state=begin label=%@ timeout_ms=%u", phase, timeoutMs);
-    NSError* workerError = nil;
-    if (!gRCDuoWorkerIO || !RCDuoWorkerIOQuiesce(gRCDuoWorkerIO, &workerError)) {
+    if (krw_transport_quiesce(timeoutMs) != KRWStatusOK) {
         if (error) {
-            *error = RCError(74, [NSString stringWithFormat:@"transport quiesce %@ failed: %@", phase, workerError.localizedDescription ?: @"worker unavailable"]);
+            *error = RCError(74, [NSString stringWithFormat:@"transport quiesce %@ failed: %@", phase, krw_last_error()]);
         }
-        RCLog(logger, @"RC DUO IO phase=transport-quiesce state=failed label=%@ error=%@", phase, workerError.localizedDescription ?: @"unknown");
+        RCLog(logger, @"RC DUO IO phase=transport-quiesce state=failed label=%@ error=%@", phase, krw_last_error());
         return NO;
     }
     RCLog(logger, @"RC DUO IO phase=transport-quiesce state=done label=%@", phase);
@@ -1318,9 +1311,9 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     // Prepare and verify every target-thread field before the TRO swap.  Once
     // exception actions are installed the old threads_ro allocation may be
     // retired, so no slow read is allowed between helper completion and AST.
-    if (!RCWriteMonotonicMax64(machInfoAddress, machInfo, &operationError, @"thread mach_exc guard type")) goto cleanup;
+    if (!RCWrite64(machInfoAddress, machInfo, &operationError, @"thread mach_exc guard type")) goto cleanup;
     guardFieldsPatched = YES;
-    if (!RCWriteMonotonicMax64(codeAddress, guardCode, &operationError, @"thread mach_exc guard code")) goto cleanup;
+    if (!RCWrite64(codeAddress, guardCode, &operationError, @"thread mach_exc guard code")) goto cleanup;
     uint64_t armedMachInfo = 0, armedCode = 0;
     if (!RCRead64(machInfoAddress, &armedMachInfo, &operationError, @"thread mach_exc guard type readback") ||
         !RCRead64(codeAddress, &armedCode, &operationError, @"thread mach_exc guard code readback") || armedMachInfo != machInfo || armedCode != guardCode) {

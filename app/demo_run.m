@@ -24,7 +24,7 @@ static BOOL RunDuo(void) {
 
     if (attached) krw_duo_detach_worker_io();
     if (io.state && !krw_duo_worker_io_quarantined()) {
-        RCDuoWorkerIOQuiesce(&io, NULL);
+        krw_transport_quiesce(180000);
         RCDuoWorkerIOClose(&io);
     }
     if (!passed) {

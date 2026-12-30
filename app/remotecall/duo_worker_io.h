@@ -54,9 +54,6 @@ enum {
 };
 
 BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO* io, NSError** error);
-BOOL RCDuoWorkerIORead(RCDuoWorkerIO* io, uint64_t address, void* output, size_t size, NSError** error);
-BOOL RCDuoWorkerIOWrite64(RCDuoWorkerIO* io, uint64_t address, uint64_t value, NSError** error);
-BOOL RCDuoWorkerIOQuiesce(RCDuoWorkerIO* io, NSError** error);
 
 /* TROBegin starts an autonomous thread and returns after it stores the forged
  * mutex owner. TROFinish releases that thread to find and retarget the parked

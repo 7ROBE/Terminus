@@ -154,31 +154,6 @@ BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO* io, NSError** error) {
     return YES;
 }
 
-BOOL RCDuoWorkerIORead(RCDuoWorkerIO* io, uint64_t address, void* output, size_t size, NSError** error) {
-    if (!io || !io->state || !output || !size) {
-        if (error) *error = RCIOError(1, @"invalid worker read");
-        return NO;
-    }
-    return RCIOStatus(krw_kreadbuf(address, output, size), error, @"worker read");
-}
-
-BOOL RCDuoWorkerIOWrite64(RCDuoWorkerIO* io, uint64_t address, uint64_t value, NSError** error) {
-    if (!io || !io->state || (address & 7)) {
-        if (error) *error = RCIOError(1, @"invalid worker exact write");
-        return NO;
-    }
-    return RCIOStatus(krw_kwrite64_exact(address, value), error, @"worker exact write");
-}
-
-BOOL RCDuoWorkerIOQuiesce(RCDuoWorkerIO* io, NSError** error) {
-    if (!io || !io->state) {
-        if (error) *error = RCIOError(1, @"worker is disconnected");
-        return NO;
-    }
-    if (io->terminalScriptQuiesced) return YES;
-    return RCIOStatus(krw_transport_quiesce(180000), error, @"worker quiesce");
-}
-
 BOOL RCDuoWorkerIOTROBegin(RCDuoWorkerIO* io, const RCDuoTROPlan* plan, NSError** error) {
     RCIOState* state = io ? io->state : NULL;
     if (!state || io->pendingScript || io->postWakeScript || !plan || plan->reserved || state->threadCreated) {
