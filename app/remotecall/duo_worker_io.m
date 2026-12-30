@@ -33,10 +33,8 @@ typedef NS_ENUM(uint32_t, RCIOCommand) {
     RCIOCommandRestore,
 };
 
-/* One in-process worker session. The controller owns this allocation from
- * Connect through Close. The autonomous thread owns plan execution. lock
- * protects every phase, command, status, and result for that complete
- * lifetime. All timeout values below are milliseconds. */
+// The controller owns this session; its autonomous thread owns plan execution.
+// Atomic phase and command values synchronize them. Timeouts use milliseconds.
 typedef struct {
     pthread_t thread;
     BOOL threadCreated;
@@ -166,8 +164,7 @@ BOOL RCDuoWorkerIOTROTrigger(RCDuoWorkerIO* io, NSError** error) {
     RCDuoTROResult result = {0};
     RCIOSnapshot(state, &status, &result, NULL);
     BOOL passed = status == KRWStatusOK && result.phase == 8 && (result.flags & (RCDuoTROResultTriggered | RCDuoTROResultQuiesced)) == (RCDuoTROResultTriggered | RCDuoTROResultQuiesced);
-    // The worker consumed the Trigger command even if the kernel write failed.
-    // Cleanup must therefore send Restore from the TriggerReady phase.
+    // Restore starts from TriggerReady even if the trigger write failed.
     io->postWakeTriggered = 1;
     if (!passed && error) {
         *error = RCIOError(19, @"post-wake trigger failed");
@@ -235,9 +232,7 @@ static BOOL RCIOWorkerFindTROStackSignature(uint64_t savedState, uint64_t kernel
     }
 
     if (!spill) {
-        // The helper owns one 16 KiB kernel stack. Search only from its saved
-        // stack pointer to that allocation's end, then use the exact return
-        // address and frame-relative spill from the active device profile.
+        // Search only the helper's 16 KiB stack, using the profiled return and spill.
         uint64_t end = (savedState & ~UINT64_C(0x3fff)) + 0x4000;
         size_t size = end > kernelSP ? (size_t)(end - kernelSP) : 0;
         uint8_t* bytes = size >= 0x80 && size <= 0x4000 ? malloc(size) : NULL;
@@ -328,8 +323,7 @@ static void* RCIOWorkerTROScript(void* rawState) {
     }
 
     RCDuoTROResult result = {.phase = 1};
-    // The controller resumes the helper after the owner store, then sends
-    // Start. Waiting removes the race with a zero kernel-stack pointer.
+    // Wait for Start so the resumed helper has published its kernel stack.
     if (RCIOWaitForCommand(state, 30000) != RCIOCommandStart) {
         fprintf(stderr, "RC DUO WORKER_IO script_start=TIMEOUT\n");
         int restoreStatus = krw_kwrite64_exact(plan.dummyMutex, 0);
@@ -341,7 +335,7 @@ static void* RCIOWorkerTROScript(void* rawState) {
         return NULL;
     }
 
-    // All following kernel I/O is initiated here, with no controller request.
+    // All dependent kernel I/O originates on this worker.
     usleep(100000);
     uint64_t raw = 0, kstack = 0, savedSP = 0;
     uint64_t maskSlot = 0, mutexWord = 0;
@@ -389,9 +383,7 @@ static void* RCIOWorkerTROScript(void* rawState) {
 
     /* Recovery path for a failed stack signature or retarget store. */
 release_mutex:
-    // A failed stack signature still leaves the helper asleep behind the
-    // forged owner. Release that lock whenever its complete parked state is
-    // observed, so the controller can wake and join the owned helper.
+    // On failure, release only a complete parked mutex state.
     if (!(result.flags & RCDuoTROResultRetargeted)) failurePhase = result.phase;
     result.phase = 5;
     for (unsigned attempt = 1; attempt <= 3; ++attempt) {
@@ -408,8 +400,7 @@ release_mutex:
     result.phase = 6;
     status = krw_kwrite64_exact(plan.dummyMutex, UINT64_C(0x0000000040000000));
     if (status != KRWStatusOK) goto complete;
-    // The waiter may consume the ownerless handoff before this read. Both the
-    // published ownerless word and the resulting unlocked zero are safe.
+    // The read may see the ownerless word or the zero consumed by its waiter.
     if (!RCIOWorkerRead64(plan.dummyMutex, &result.mutexReadback) || (result.mutexReadback != UINT64_C(0x0000000040000000) && result.mutexReadback != 0)) goto complete;
     result.flags |= RCDuoTROResultOwnerless;
     result.phase = 7;

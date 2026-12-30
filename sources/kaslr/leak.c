@@ -1,19 +1,7 @@
-/* leak.c: libcompression: an LZFSE stream that ends inside a "bvxn" block is
- * reported as fully decoded, so a compressed file reads back as the freed
- * pages decmpfs decompressed into.
- *
- * compression_decode_buffer(COMPRESSION_LZFSE) returns the whole destination
- * size when an LZVN block's payload is cut short, having written almost none
- * of it. A UF_COMPRESSED file whose com.apple.decmpfs holds such a stream
- * therefore reads back 65536 bytes of which only the first few are the file's
- * own plaintext. The rest is what the pages AppleFSCompressionTypeZlib.kext
- * decompressed into held when the VM free list handed them over.
- *
- *   [1] Compress 698 bytes with LZFSE (one "bvxn" block) and drop the last 22.
- *   [2] Create the file, set com.apple.decmpfs (type 11, uncompressed_size
- *       65536, the stream inline) and UF_COMPRESSED, and map it shared.
- *   [3] msync(MS_INVALIDATE), then read(2) the file.
- */
+/* A truncated LZFSE "bvxn" block reports a full 64 KiB decode after writing
+ * little plaintext. decmpfs therefore returns the prior contents of its four
+ * destination pages. Create that compressed file, invalidate its mapping, and
+ * read it repeatedly to sample newly assigned VM free-list pages. */
 #define _DARWIN_C_SOURCE
 #include "leak.h"
 
@@ -32,11 +20,7 @@
 #define CUT 22u    /* bytes dropped from the end of the stream */
 #define MAXMISS 64 /* consecutive failed reads that mean it is fixed */
 
-/* buf[0] is file offset 0. read(2) copies out of the file's page cache, and
- * decmpfs decompressed into those 16 KiB pages straight off the VM free list;
- * file offset 0 is the first byte of the first of them. So buf[0] sits at
- * offset 0 in its kernel page, and the 65536 bytes cut back into four whole
- * pages. */
+/* The 64 KiB result contains four aligned 16 KiB pages. */
 static unsigned char plain[PLAIN];
 static char path[1024];
 static int fd = -1;
