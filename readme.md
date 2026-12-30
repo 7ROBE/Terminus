@@ -98,8 +98,9 @@ Before exit, Terminus calls XNU with a null exception port and verifies that
 every selected action entry has a zero port.
 
 An iPhone 11 Pro Max (`iPhone12,5`) on `24B156` returned SpringBoard PID 37,
-created the indigo window, restored the original thread state, stopped KRW,
-and exited with status 0. SpringBoard kept PID 37 and no new panic followed.
+displayed the bouncing Terminus icon in the indigo window, restored the
+original thread state, stopped KRW, and exited with status 0. SpringBoard kept
+PID 37 and no new panic followed.
 
 Perform a full reboot before each RemoteCall run.
 
