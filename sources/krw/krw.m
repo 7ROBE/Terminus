@@ -148,10 +148,9 @@ static BOOL KRWSocketWrite(KRWContext* context, uint64_t address, const void* in
         [self emit:@"KASLR kernelcache download unavailable: hw.target is hidden"];
         return NO;
     }
-    NSString* os = [machine.lowercaseString hasPrefix:@"ipad"] ? @"iPadOS" : @"iOS";
     [self emit:[NSString stringWithFormat:@"KASLR downloading exact %@/%@ kernelcache (board=%@)", machine, build, board]];
     [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
-    BOOL downloaded = grab_kernelcache_for(os, build, machine, board, url.path);
+    BOOL downloaded = grab_kernelcache_for(build, machine, board, url.path);
     NSNumber* size = nil;
     [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
     if (!downloaded || size.unsignedLongLongValue < (1ULL << 20)) {
