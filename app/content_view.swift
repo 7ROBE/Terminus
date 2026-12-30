@@ -1,6 +1,13 @@
 import SwiftUI
 import UIKit
 
+@main
+struct TerminusApp: App {
+    var body: some Scene {
+        WindowGroup { ContentView() }
+    }
+}
+
 struct ContentView: View {
     @State private var running = false
     @State private var status = "READY"
@@ -11,8 +18,7 @@ struct ContentView: View {
 
             VStack(spacing: 20) {
                 Text("Terminus")
-                    .font(.system(size: 28, weight: .bold,
-                                  design: .monospaced))
+                    .font(.system(size: 28, weight: .bold, design: .monospaced))
 
                 Text("Kernel read/write + RemoteCall")
                     .font(.system(size: 13, design: .monospaced))
@@ -36,11 +42,9 @@ struct ContentView: View {
         }
     }
 
-    private func runButton(_ title: String,
-                           action: @escaping () -> Void) -> some View {
+    private func runButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
-            .font(.system(size: 14, weight: .semibold,
-                          design: .monospaced))
+            .font(.system(size: 14, weight: .semibold, design: .monospaced))
             .foregroundStyle(Color.black)
             .frame(maxWidth: .infinity, minHeight: 44)
             .background(Color.white)
@@ -57,13 +61,11 @@ struct ContentView: View {
         DemoRun(remoteCall) { success in
             DispatchQueue.main.async {
                 running = false
-                status = success ? (remoteCall ? "REMOTECALL COMPLETE" :
-                    "KRW PASS") : "FAILED"
+                status = success ? (remoteCall ? "REMOTECALL COMPLETE" : "KRW PASS") : "FAILED"
                 UIApplication.shared.isIdleTimerDisabled = false
 
                 if !success {
-                    if CommandLine.arguments.contains("--auto-run") ||
-                        CommandLine.arguments.contains("--krw-only") {
+                    if CommandLine.arguments.contains("--auto-run") || CommandLine.arguments.contains("--krw-only") {
                         exit(1)
                     }
                     return
@@ -76,11 +78,10 @@ struct ContentView: View {
                     return
                 }
 
-                // RemoteCall installs the overlay in SpringBoard. Leave this
-                // app after cleanup so the installed overlay remains visible.
+                // RemoteCall installs the overlay in SpringBoard. Exit only
+                // after cleanup so the overlay remains visible.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                    UIApplication.shared.perform(
-                        NSSelectorFromString("suspend"))
+                    UIApplication.shared.perform(NSSelectorFromString("suspend"))
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         exit(0)
                     }

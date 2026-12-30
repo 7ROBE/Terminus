@@ -24,7 +24,6 @@
 		A1000000000000000000001E /* read_h12_template.hwx in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002F /* read_h12_template.hwx */; };
 		A10000000000000000000020 /* hwx_layout.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000032 /* hwx_layout.m */; };
 		A10000000000000000000022 /* remotecall.m in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000036 /* remotecall.m */; };
-		A10000000000000000000023 /* demo_app.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000038 /* demo_app.swift */; };
 		A10000000000000000000024 /* content_view.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000039 /* content_view.swift */; };
 		A10000000000000000000025 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003A /* Assets.xcassets */; };
 		A10000000000000000000027 /* duo_milestone.m in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003D /* duo_milestone.m */; };
@@ -75,7 +74,6 @@
 		A20000000000000000000035 /* remotecall.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = remotecall.h; sourceTree = "<group>"; };
 		A20000000000000000000036 /* remotecall.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = remotecall.m; sourceTree = "<group>"; };
 		A20000000000000000000037 /* bridging_header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bridging_header.h; sourceTree = "<group>"; };
-		A20000000000000000000038 /* demo_app.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = demo_app.swift; sourceTree = "<group>"; };
 		A20000000000000000000039 /* content_view.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = content_view.swift; sourceTree = "<group>"; };
 		A2000000000000000000003A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A2000000000000000000003C /* duo_milestone.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = duo_milestone.h; sourceTree = "<group>"; };
@@ -145,7 +143,6 @@
 				A40000000000000000000006 /* remotecall */,
 				A20000000000000000000008 /* info.plist */,
 				A20000000000000000000037 /* bridging_header.h */,
-				A20000000000000000000038 /* demo_app.swift */,
 				A20000000000000000000039 /* content_view.swift */,
 				A20000000000000000000035 /* remotecall.h */,
 				A20000000000000000000036 /* remotecall.m */,
@@ -354,7 +351,6 @@
 				A10000000000000000000022 /* remotecall.m in Sources */,
 				A10000000000000000000027 /* duo_milestone.m in Sources */,
 				A10000000000000000000028 /* duo_worker_io.m in Sources */,
-				A10000000000000000000023 /* demo_app.swift in Sources */,
 				A10000000000000000000024 /* content_view.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
