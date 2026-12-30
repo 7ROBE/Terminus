@@ -13,16 +13,6 @@ void KRWAPIClearError(void) {
     gLastError = @"";
 }
 
-NSRecursiveLock* KRWAPILock(void) {
-    static NSRecursiveLock* lock;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-      lock = [NSRecursiveLock new];
-      lock.name = @"Terminus.krw";
-    });
-    return lock;
-}
-
 static void KRWAPILog(NSString* message) {
     if (gLogger) gLogger(message ?: @"");
 }
@@ -94,9 +84,7 @@ int KRWAPIValidateBuffer(uint64_t address, const void* buffer, size_t size, NSSt
 }
 
 int krw_init(krw_log_block_t logger) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         if (logger) gLogger = [logger copy];
         if (gContext.primitiveActive) {
             KRWAPIClearError();
@@ -126,15 +114,11 @@ int krw_init(krw_log_block_t logger) {
         KRWAPIClearError();
         KRWAPILog([NSString stringWithFormat:@"KRW ready: slide=%@ base=%@", KRWHex64(gContext.slide), KRWHex64(gContext.runtimeKernelBase)]);
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
 
 int krw_deinit(void) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         NSString* cleanupDetails = nil;
         if (!KRWAPICleanupContext(&cleanupDetails)) {
             return KRWAPISetError(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"KRW cleanup incomplete: %@", cleanupDetails ?: @"unknown failure"]);
@@ -143,15 +127,11 @@ int krw_deinit(void) {
         gLogger = nil;
         KRWAPIClearError();
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
 
 int krw_kreadbuf(uint64_t address, void* output, size_t size) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         int status = KRWAPIValidateBuffer(address, output, size, @"kreadbuf");
         if (status != KRWStatusOK || size == 0) return status;
 
@@ -161,15 +141,11 @@ int krw_kreadbuf(uint64_t address, void* output, size_t size) {
         }
         KRWAPIClearError();
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
 
 int krw_kwritebuf(uint64_t address, const void* input, size_t size) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         int status = KRWAPIValidateBuffer(address, input, size, @"kwritebuf");
         if (status != KRWStatusOK || size == 0) return status;
 
@@ -179,41 +155,27 @@ int krw_kwritebuf(uint64_t address, const void* input, size_t size) {
         }
         KRWAPIClearError();
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
 
 BOOL krw_is_ready(void) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         return gContext.primitiveActive;
-    } @finally {
-        [lock unlock];
     }
 }
 
 KRWInfo krw_info(void) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         KRWInfo info = {0};
         if (!gContext.primitiveActive) return info;
         info.kernelSlide = gContext.slide;
         info.kernelBase = gContext.runtimeKernelBase;
         return info;
-    } @finally {
-        [lock unlock];
     }
 }
 
 NSString* krw_last_error(void) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         return [gLastError copy] ?: @"";
-    } @finally {
-        [lock unlock];
     }
 }

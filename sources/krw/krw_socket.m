@@ -9,28 +9,18 @@
 
 static NSString* const KRWSocketErrorDomain = @"com.0xjohnny.krw";
 static const uint64_t kSocketPageSize = 0x4000ULL;
-static const uint64_t kSocketScratchSpan = 0x40ULL;
 static const size_t kSocketWriteBufferLimit = 1U << 20;
 
 // A live heap pointer can contain PAC bits above its virtual-address bits. On
 // 42-bit iPhone kernels, bits 59:56 instead carry the MTE allocation tag that
 // the CPU checks on dereference. Strip PAC by rebuilding the canonical address,
 // but preserve that four-bit tag for every later kernel access.
-static uint64_t SocketCanonicalPointer(uint64_t raw, uint32_t bits) {
-    if (bits != 39 && bits != 42) return 0;
-    const uint64_t mask = (UINT64_C(1) << bits) - 1;
-    uint64_t value = raw & mask;
-    return (value & (UINT64_C(1) << (bits - 1))) ? value | ~mask : value;
-}
-
 static uint64_t SocketPreflightPointer(uint64_t raw, uint32_t bits) {
-    const uint64_t canonical = SocketCanonicalPointer(raw, bits);
-    const uint64_t tagMask = UINT64_C(0x0f00000000000000);
-    return bits == 42 ? (canonical & ~tagMask) | (raw & tagMask) : canonical;
+    return KRWPointerForAccess(raw, bits);
 }
 
 static BOOL IsSocketPreflightPointer(uint64_t value, uint32_t bits) {
-    const uint64_t canonical = SocketCanonicalPointer(value, bits);
+    const uint64_t canonical = KRWCanonicalPointer(value, bits);
     if (!canonical || canonical == UINT64_MAX) return NO;
     const uint64_t tagMask = UINT64_C(0x0f00000000000000);
     const uint64_t access = bits == 42 ? (canonical & ~tagMask) | (value & tagMask) : canonical;
@@ -59,15 +49,6 @@ static BOOL IsSocketMappingPointer(uint64_t value, uint32_t bits) {
 // The exact kernel's process table hashes the app-controlled 32-bit PID.
 // A bucket link points 0xa0 bytes into its process object. Checking the PID
 // at link-0x40 prevents a hash collision from selecting another process.
-static uint32_t SocketPIDHash(uint32_t pid) {
-    pid ^= pid >> 16;
-    pid *= UINT32_C(0x7feb352d);
-    pid ^= pid >> 15;
-    pid *= UINT32_C(0x846ca68b);
-    pid ^= pid >> 16;
-    return pid;
-}
-
 // This app-owned page is visible at a verified kernel physical-aperture
 // address for one locked-page lifetime. A Unix receive queue normally owns
 // its message header. The one-time tail change makes it use this app-owned
@@ -274,7 +255,7 @@ typedef struct {
             // access. Rebuilding an untagged address reaches the same byte
             // but makes the CPU reject the dereference.
             uint64_t hashTable = SocketPreflightPointer(descriptor, vaBits);
-            uint64_t index = SocketPIDHash((uint32_t)getpid()) & mask;
+            uint64_t index = KRWPIDHash((uint32_t)getpid()) & mask;
             if (mask < 7 || mask > UINT32_MAX || (mask & (mask + 1)) != 0 || !IsSocketPreflightPointer(hashTable, vaBits) || (hashTable & 7) != 0 || index > mask) {
                 failure = @"process hash bucket is outside its guarded table";
                 break;

@@ -9,6 +9,27 @@ BOOL KRWIsCanonicalKernelAddress(uint64_t address) {
     return (normalized & 0xffff800000000000ULL) == 0xffff800000000000ULL;
 }
 
+uint64_t KRWCanonicalPointer(uint64_t raw, uint32_t bits) {
+    if (bits != 39 && bits != 42) return 0;
+    uint64_t mask = (UINT64_C(1) << bits) - 1;
+    uint64_t value = raw & mask;
+    return value & (UINT64_C(1) << (bits - 1)) ? value | ~mask : value;
+}
+
+uint64_t KRWPointerForAccess(uint64_t raw, uint32_t bits) {
+    uint64_t canonical = KRWCanonicalPointer(raw, bits);
+    uint64_t tagMask = UINT64_C(0x0f00000000000000);
+    return bits == 42 ? (canonical & ~tagMask) | (raw & tagMask) : canonical;
+}
+
+uint32_t KRWPIDHash(uint32_t pid) {
+    pid ^= pid >> 16;
+    pid *= UINT32_C(0x7feb352d);
+    pid ^= pid >> 15;
+    pid *= UINT32_C(0x846ca68b);
+    return pid ^ (pid >> 16);
+}
+
 NSString* KRWHex64(uint64_t value) {
     return [NSString stringWithFormat:@"0x%016llx", value];
 }

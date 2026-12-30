@@ -4,7 +4,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 // The public and demo-only C boundaries share one serialized process-wide
 // session. Call KRWAPILock before reading the context or invoking an operation.
-NSRecursiveLock* KRWAPILock(void);
 KRWContext* _Nullable KRWAPIContext(void);
 int KRWAPISetError(KRWStatus status, NSString* message);
 void KRWAPIClearError(void);

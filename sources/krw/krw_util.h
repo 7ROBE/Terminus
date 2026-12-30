@@ -3,6 +3,9 @@
 NS_ASSUME_NONNULL_BEGIN
 
 BOOL KRWIsCanonicalKernelAddress(uint64_t address);
+uint64_t KRWCanonicalPointer(uint64_t raw, uint32_t bits);
+uint64_t KRWPointerForAccess(uint64_t raw, uint32_t bits);
+uint32_t KRWPIDHash(uint32_t pid);
 NSString* KRWHex64(uint64_t value);
 
 uint32_t KRWRead32(NSData* data, NSUInteger offset);

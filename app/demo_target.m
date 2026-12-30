@@ -2,6 +2,7 @@
 
 #import "krw.h"
 #import "krw_private.h"
+#import "krw_util.h"
 
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
@@ -41,22 +42,8 @@ static BOOL RCRead(uint64_t address, void* output, size_t size) {
     return krw_kreadbuf(address, output, size) == KRWStatusOK;
 }
 
-static uint64_t RCCanonicalize(uint64_t raw, uint32_t bits) {
-    if (bits != 39 && bits != 42) return 0;
-    uint64_t mask = (UINT64_C(1) << bits) - 1;
-    uint64_t value = raw & mask;
-    if (value & (UINT64_C(1) << (bits - 1))) value |= ~mask;
-    return value;
-}
-
-static uint64_t RCPointerForAccess(uint64_t raw, uint32_t bits) {
-    uint64_t canonical = RCCanonicalize(raw, bits);
-    const uint64_t tagMask = UINT64_C(0x0f00000000000000);
-    return bits == 42 ? (canonical & ~tagMask) | (raw & tagMask) : canonical;
-}
-
 static BOOL RCKernelPointer(uint64_t value, uint32_t bits) {
-    uint64_t canonical = RCCanonicalize(value, bits);
+    uint64_t canonical = KRWCanonicalPointer(value, bits);
     if (bits == 39) {
         uint64_t top = canonical >> 32;
         return canonical != 0 && top >= UINT64_C(0xffffffc0) && top <= UINT64_C(0xfffffff0);
@@ -68,14 +55,14 @@ static BOOL RCKernelPointer(uint64_t value, uint32_t bits) {
 static BOOL RCReadPointer(uint64_t address, uint32_t bits, uint64_t* value) {
     uint64_t raw = 0;
     if (!RCRead(address, &raw, sizeof(raw))) return NO;
-    uint64_t resolved = RCPointerForAccess(raw, bits);
+    uint64_t resolved = KRWPointerForAccess(raw, bits);
     if (!RCKernelPointer(resolved, bits)) return NO;
     *value = resolved;
     return YES;
 }
 
 uint64_t RCDemoPointerForAccess(uint64_t raw) {
-    return gLayoutReady ? RCPointerForAccess(raw, gLayout.kernel_va_bits) : 0;
+    return gLayoutReady ? KRWPointerForAccess(raw, gLayout.kernel_va_bits) : 0;
 }
 
 BOOL RCDemoKernelPointer(uint64_t value) {
@@ -91,7 +78,7 @@ BOOL RCDemoReadPointer(uint64_t address, uint64_t* value, NSString** error) {
 
 static uint64_t RCDecodeSMRPointer(uint64_t raw, uint32_t bits) {
     if (bits == 39) {
-        uint64_t value = RCCanonicalize(raw, bits);
+        uint64_t value = KRWCanonicalPointer(raw, bits);
         const uint64_t smrBit = UINT64_C(2) << 37;
         const uint64_t compact = UINT64_C(0xffffffffffffc000) & ~smrBit;
         const uint64_t pointer = UINT64_C(0xffffffffffffffe0) & ~smrBit;
@@ -100,7 +87,7 @@ static uint64_t RCDecodeSMRPointer(uint64_t raw, uint32_t bits) {
         } else {
             value = (value & pointer) | smrBit;
         }
-        return RCCanonicalize(value, bits);
+        return KRWCanonicalPointer(value, bits);
     }
 
     const uint64_t mask = (UINT64_C(1) << 42) - 1;
@@ -112,18 +99,9 @@ static uint64_t RCDecodeSMRPointer(uint64_t raw, uint32_t bits) {
     } else {
         value &= ~UINT64_C(0x1f);
     }
-    uint64_t canonical = RCCanonicalize(value, bits);
+    uint64_t canonical = KRWCanonicalPointer(value, bits);
     const uint64_t tagMask = UINT64_C(0x0f00000000000000);
     return (canonical & ~tagMask) | (raw & tagMask);
-}
-
-static uint32_t RCPIDHash(uint32_t pid) {
-    pid ^= pid >> 16;
-    pid *= UINT32_C(0x7feb352d);
-    pid ^= pid >> 15;
-    pid *= UINT32_C(0x846ca68b);
-    pid ^= pid >> 16;
-    return pid;
 }
 
 static BOOL RCPIDHashTable(const RCDemoLayout* layout, uint64_t* table, uint32_t* mask, NSString** error) {
@@ -133,7 +111,7 @@ static BOOL RCPIDHashTable(const RCDemoLayout* layout, uint64_t* table, uint32_t
     }
     unsigned shift = (unsigned)((descriptor >> 48) & 0x3f);
     uint64_t candidateMask = shift < 64 ? UINT64_MAX >> shift : 0;
-    uint64_t candidateTable = RCPointerForAccess(descriptor, layout->kernel_va_bits);
+    uint64_t candidateTable = KRWPointerForAccess(descriptor, layout->kernel_va_bits);
     if (shift < 32 || candidateMask < 7 || candidateMask > UINT16_MAX || (candidateMask & (candidateMask + 1)) != 0 || !RCKernelPointer(candidateTable, layout->kernel_va_bits)) {
         return RCFail(error, @"PID-hash descriptor is invalid");
     }
@@ -146,14 +124,14 @@ static BOOL RCResolveProc(const RCDemoLayout* layout, pid_t wanted, uint64_t* pr
     uint64_t table = 0;
     uint32_t mask = 0;
     if (!proc || !RCPIDHashTable(layout, &table, &mask, error)) return NO;
-    uint64_t index = RCPIDHash((uint32_t)wanted) & mask;
+    uint64_t index = KRWPIDHash((uint32_t)wanted) & mask;
 
     uint64_t rawLink = 0;
     if (!RCRead(table + index * sizeof(uint64_t), &rawLink, sizeof(rawLink))) {
         return RCFail(error, @"could not read the PID-hash bucket");
     }
     for (unsigned chain = 0; chain < 24 && rawLink; ++chain) {
-        uint64_t link = RCPointerForAccess(rawLink, layout->kernel_va_bits);
+        uint64_t link = KRWPointerForAccess(rawLink, layout->kernel_va_bits);
         if (!RCKernelPointer(link, layout->kernel_va_bits) || link < layout->proc_pid_hash_link) break;
         uint64_t candidate = link - layout->proc_pid_hash_link;
         uint32_t pid = UINT32_MAX;

@@ -4,9 +4,7 @@
 #pragma mark - Bundled demo operations
 
 int krw_pid_hash_descriptor(uint64_t* address) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         KRWContext* context = KRWAPIContext();
         uint64_t runtime = 0;
         if (!address) {
@@ -18,14 +16,10 @@ int krw_pid_hash_descriptor(uint64_t* address) {
         *address = runtime;
         KRWAPIClearError();
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
 int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         KRWContext* context = KRWAPIContext();
         uint64_t runtime = 0;
         int32_t spill = context ? (int32_t)context->_target.remoteCallTROSpillFromFP : 0;
@@ -51,8 +45,6 @@ int krw_remotecall_stack_layout(KRWRemoteCallStackLayout* layout) {
         };
         KRWAPIClearError();
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
 
@@ -61,9 +53,7 @@ int krw_kwrite64_exact(uint64_t address, uint64_t value) {
 }
 
 int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         KRWContext* context = KRWAPIContext();
         if (!context.primitiveActive || ![context isStableSocketCarrierActive]) {
             return KRWAPISetError(KRWStatusNotReady, @"no-readback write requires the active socket carrier");
@@ -77,26 +67,18 @@ int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
         }
         KRWAPIClearError();
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
 
 BOOL krw_uses_socket_carrier(void) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         KRWContext* context = KRWAPIContext();
         return context.primitiveActive && [context isStableSocketCarrierActive];
-    } @finally {
-        [lock unlock];
     }
 }
 
 int krw_transport_quiesce(uint32_t timeout_ms) {
-    NSRecursiveLock* lock = KRWAPILock();
-    [lock lock];
-    @try {
+    @synchronized(KRWContext.class) {
         KRWContext* context = KRWAPIContext();
         if (!context) {
             return KRWAPISetError(KRWStatusNotReady, @"transport quiesce requested without a context");
@@ -108,7 +90,5 @@ int krw_transport_quiesce(uint32_t timeout_ms) {
         }
         KRWAPIClearError();
         return KRWStatusOK;
-    } @finally {
-        [lock unlock];
     }
 }
