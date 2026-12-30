@@ -85,13 +85,12 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
 - (BOOL)prepareZeroRedirectScratchWithError:(NSError**)error {
     if (_target.zeroMapCount != 2 || _zeroRedirectScratchReady) return YES;
 
-    uint64_t procedure = 0;
-    uint64_t vector = 0;
-    uint64_t descriptor = 0;
+    const uint64_t base = self.scratchAddress;
+    const uint64_t procedure = base + kZeroRedirectProcedureOffset;
+    const uint64_t vector = base + kZeroRedirectVectorOffset;
+    const uint64_t descriptor = base + kZeroRedirectDescriptorOffset;
     uint64_t scratchEnd = 0;
-    if (__builtin_add_overflow(self.scratchAddress, kZeroRedirectProcedureOffset, &procedure) || __builtin_add_overflow(self.scratchAddress, kZeroRedirectVectorOffset, &vector) ||
-        __builtin_add_overflow(self.scratchAddress, kZeroRedirectDescriptorOffset, &descriptor) || __builtin_add_overflow(self.scratchAddress, _target.scratchSize, &scratchEnd) ||
-        procedure + 0x110 > vector || vector + 8 > descriptor || descriptor + 0x78 > scratchEnd || descriptor + 0x78 > self.scratchAddress + 0x2710ULL) {
+    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _target.scratchSize, &scratchEnd) || _target.scratchSize < 0x2710 || descriptor + 0x78 > scratchEnd) {
         return [self fail:@"zero redirect exceeds its scratch contract" code:23 error:error];
     }
 
@@ -238,39 +237,23 @@ static BOOL UsesH12Carrier(const KRWTarget* target) {
 
 - (BOOL)prepareExactWriteScratchWithError:(NSError**)error {
     _exactScratchReady = NO;
+    const uint64_t base = self.scratchAddress;
     uint64_t scratchEnd = 0;
-    uint64_t exactEnd = 0;
     uint64_t traceCounter = 0;
-    uint64_t descriptorVectorStart = 0;
-    uint64_t descriptorVectorEnd = 0;
-    uint64_t bindSentinelVectorStart = 0;
-    uint64_t bindSentinelVectorEnd = 0;
-    uint64_t bindSentinelDescriptor = 0;
-    uint64_t bindSentinelMetadata = 0;
-    uint64_t bindSentinelMetadataEnd = 0;
-    if (__builtin_add_overflow(self.scratchAddress, _target.scratchSize, &scratchEnd) || __builtin_add_overflow(self.scratchAddress, kExactScratchEndOffset, &exactEnd) ||
-        __builtin_add_overflow(self.scratchAddress, kExactDescriptorVectorOffset, &descriptorVectorStart) ||
-        __builtin_add_overflow(descriptorVectorStart, kExactBindVectorCapacity * sizeof(uint64_t), &descriptorVectorEnd) ||
-        __builtin_add_overflow(self.scratchAddress, KRWExactBindSentinelVectorOffset, &bindSentinelVectorStart) ||
-        __builtin_add_overflow(bindSentinelVectorStart, kExactBindVectorCapacity * sizeof(uint64_t), &bindSentinelVectorEnd) ||
-        __builtin_add_overflow(self.scratchAddress, kExactBindSentinelDescriptorOffset, &bindSentinelDescriptor) ||
-        __builtin_add_overflow(self.scratchAddress, kExactBindSentinelMetadataOffset, &bindSentinelMetadata) || __builtin_add_overflow(bindSentinelMetadata, 0x58, &bindSentinelMetadataEnd) ||
-        __builtin_add_overflow(_target.traceRingCounter, self.slide, &traceCounter) || exactEnd > scratchEnd || descriptorVectorStart < self.scratchAddress || descriptorVectorEnd > scratchEnd ||
-        bindSentinelVectorStart < self.scratchAddress || bindSentinelVectorEnd > bindSentinelDescriptor || bindSentinelDescriptor + 0x78 > bindSentinelMetadata ||
-        bindSentinelMetadataEnd > self.scratchAddress + kExactFakeProcedureOffset || !KRWIsCanonicalKernelAddress(traceCounter)) {
+    if (!KRWIsCanonicalKernelAddress(base) || __builtin_add_overflow(base, _target.scratchSize, &scratchEnd) || _target.scratchSize < kExactScratchEndOffset ||
+        __builtin_add_overflow(_target.traceRingCounter, self.slide, &traceCounter) || !KRWIsCanonicalKernelAddress(traceCounter)) {
         return [self fail:@"exact-write graph exceeds pinned writable scratch" code:28 error:error];
     }
 
-    const uint64_t base = self.scratchAddress;
     const uint64_t context = base + kExactFakeContextOffset;
     const uint64_t stateVector = base + kExactStateVectorOffset;
     const uint64_t state = base + kExactStateOffset;
     const uint64_t procedure = base + kExactFakeProcedureOffset;
-    const uint64_t descriptorVector = descriptorVectorStart;
+    const uint64_t descriptorVector = base + kExactDescriptorVectorOffset;
     const uint64_t descriptor = base + kExactDescriptorOffset;
-    const uint64_t bindDescriptorVector = bindSentinelVectorStart;
-    const uint64_t bindDescriptor = bindSentinelDescriptor;
-    const uint64_t bindMetadata = bindSentinelMetadata;
+    const uint64_t bindDescriptorVector = base + KRWExactBindSentinelVectorOffset;
+    const uint64_t bindDescriptor = base + kExactBindSentinelDescriptorOffset;
+    const uint64_t bindMetadata = base + kExactBindSentinelMetadataOffset;
     const uint64_t metadataVector = base + kExactMetadataVectorOffset;
     const uint64_t metadata = base + kExactMetadataOffset;
     const uint64_t triples = base + kExactTriplesOffset;
