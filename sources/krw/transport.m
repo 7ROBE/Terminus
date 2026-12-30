@@ -6,7 +6,7 @@
 
 static NSString* const KRWTransportErrorDomain = @"com.0xjohnny.krw.transport";
 static const NSUInteger KRWLoadRetryLimit = 5;
-static const NSUInteger KRWPendingUnloadHighWater = 4;
+static const long KRWPendingUnloadHighWater = 4;
 static const useconds_t KRWLoadRetryDelayUS = 400 * 1000;
 static const int64_t KRWUnloadDelayNS = 1500 * NSEC_PER_MSEC;
 static const NSTimeInterval KRWLoadAdmissionTimeout = 30.0;
@@ -253,8 +253,8 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     NSMutableArray* _heldObjects;
     dispatch_queue_t _cleanupQueue;
     NSLock* _loadAdmissionLock;
-    NSCondition* _unloadCondition;
-    NSUInteger _pendingUnloads;
+    dispatch_group_t _unloadGroup;
+    dispatch_semaphore_t _loadSlots;
     NSUInteger _unloadFailureCount;
     NSString* _lastUnloadFailure;
     NSURL* _modelDirectory;
@@ -345,9 +345,8 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
         _cleanupQueue = dispatch_queue_create("com.0xjohnny.krw.ane-cleanup", DISPATCH_QUEUE_SERIAL);
         _loadAdmissionLock = [NSLock new];
         _loadAdmissionLock.name = @"com.0xjohnny.krw.ane-load-admission";
-        _unloadCondition = [NSCondition new];
-        _unloadCondition.name = @"com.0xjohnny.krw.ane-unloads";
-        _pendingUnloads = 0;
+        _unloadGroup = dispatch_group_create();
+        _loadSlots = dispatch_semaphore_create(KRWPendingUnloadHighWater);
         _unloadFailureCount = 0;
         _lastUnloadFailure = nil;
         _started = YES;
@@ -361,7 +360,6 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
         ticket.claimed = YES;
     }
 
-    NSCondition* condition = _unloadCondition;
     @autoreleasepool {
         NSError* unloadError = nil;
         uint64_t handleAfter = UINT64_MAX;
@@ -385,14 +383,14 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             failure = [NSString
                 stringWithFormat:@"unload seq=%lu operation=%@ raised %@", (unsigned long)ticket.sequence, KRWModelOperationName(ticket.operation), exception.description ?: @"unknown exception"];
         } @finally {
-            [condition lock];
-            if (failure.length) {
-                ++_unloadFailureCount;
-                _lastUnloadFailure = [failure copy];
+            @synchronized(self) {
+                if (failure.length) {
+                    ++_unloadFailureCount;
+                    _lastUnloadFailure = [failure copy];
+                }
             }
-            if (_pendingUnloads != 0) --_pendingUnloads;
-            [condition broadcast];
-            [condition unlock];
+            dispatch_semaphore_signal(_loadSlots);
+            dispatch_group_leave(_unloadGroup);
         }
     }
 }
@@ -406,14 +404,10 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
     ticket.sequence = sequence;
     ticket.operation = operation;
 
-    NSCondition* condition = _unloadCondition;
-    [condition lock];
-    ++_pendingUnloads;
-    [condition unlock];
-
     // Unobserved callers keep the conservative, device-bounded fallback.
     // A caller that has synchronously observed its exact mapped store may ask
     // for immediate teardown through acknowledgeObservedLoadResult:error:.
+    dispatch_group_enter(_unloadGroup);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, KRWUnloadDelayNS), _cleanupQueue, ^{
       [self performUnloadTicket:ticket];
     });
@@ -443,32 +437,17 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
         return NO;
     }
 
-    NSCondition* condition = nil;
-    @synchronized(self) {
-        if (!_started) return YES;
-        condition = _unloadCondition;
-    }
-    if (!condition) {
-        if (error) *error = KRWTransportError(7, @"ANE transport started without unload tracking");
+    if (!_started) return YES;
+    if (dispatch_group_wait(_unloadGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) {
+        if (error) *error = KRWTransportError(8, @"ANE unload drain timed out");
         return NO;
     }
-
-    NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
-    [condition lock];
-    while (_pendingUnloads != 0) {
-        if (![condition waitUntilDate:deadline] && _pendingUnloads != 0) {
-            NSUInteger pending = _pendingUnloads;
-            NSUInteger failures = _unloadFailureCount;
-            [condition unlock];
-            NSString* message = [NSString stringWithFormat:@"ANE unload drain timed out with %lu pending and %lu failures", (unsigned long)pending, (unsigned long)failures];
-            if (error) *error = KRWTransportError(8, message);
-            return NO;
-        }
+    NSUInteger failures = 0;
+    NSString* lastFailure = nil;
+    @synchronized(self) {
+        failures = _unloadFailureCount;
+        lastFailure = [_lastUnloadFailure copy];
     }
-    NSUInteger failures = _unloadFailureCount;
-    NSString* lastFailure = [_lastUnloadFailure copy];
-    [condition unlock];
-
     if (failures != 0) {
         NSString* message = [NSString stringWithFormat:@"ANE unload drain found %lu failed unloads%@%@", (unsigned long)failures, lastFailure.length ? @": " : @"", lastFailure ?: @""];
         if (error) *error = KRWTransportError(9, message);
@@ -478,33 +457,23 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
 }
 
 - (BOOL)waitForLoadCapacityWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
-    NSCondition* condition = nil;
-    @synchronized(self) {
-        if (!_started) return YES;
-        condition = _unloadCondition;
-    }
-    if (!condition || !(timeout > 0)) {
+    if (!_started || !_loadSlots || !(timeout > 0)) {
         if (error) *error = KRWTransportError(10, @"ANE load admission is unavailable");
         return NO;
     }
-
-    NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
-    [condition lock];
-    while (_pendingUnloads >= KRWPendingUnloadHighWater && _unloadFailureCount == 0) {
-        if (![condition waitUntilDate:deadline] && _pendingUnloads >= KRWPendingUnloadHighWater) {
-            NSUInteger pending = _pendingUnloads;
-            [condition unlock];
-            if (error) *error = KRWTransportError(11, [NSString stringWithFormat:@"ANE load admission timed out with %lu pending unloads", (unsigned long)pending]);
-            return NO;
-        }
+    if (dispatch_semaphore_wait(_loadSlots, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) {
+        if (error) *error = KRWTransportError(11, @"ANE load admission timed out");
+        return NO;
     }
-    NSUInteger failures = _unloadFailureCount;
-    NSString* lastFailure = [_lastUnloadFailure copy];
-    [condition unlock];
+    NSUInteger failures = 0;
+    NSString* lastFailure = nil;
+    @synchronized(self) {
+        failures = _unloadFailureCount;
+        lastFailure = [_lastUnloadFailure copy];
+    }
     if (failures != 0) {
-        if (error)
-            *error =
-                KRWTransportError(12, [NSString stringWithFormat:@"ANE load admission found %lu failed unloads%@%@", (unsigned long)failures, lastFailure.length ? @": " : @"", lastFailure ?: @""]);
+        dispatch_semaphore_signal(_loadSlots);
+        if (error) *error = KRWTransportError(12, [NSString stringWithFormat:@"ANE load admission found %lu failed unloads%@%@", (unsigned long)failures, lastFailure.length ? @": " : @"", lastFailure ?: @""]);
         return NO;
     }
     return YES;
@@ -685,6 +654,7 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
         return nil;
     }
     [admissionLock lock];
+    __block BOOL slotHeld = NO;
     @try {
         /* During socket setup, the read carrier can exhaust its retries if
          * earlier setup stores are still unloading. Drain them before this
@@ -694,9 +664,12 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             if (!drained) return nil;
         }
         if (![self waitForLoadCapacityWithTimeout:KRWLoadAdmissionTimeout error:error]) return nil;
+        slotHeld = YES;
         @synchronized(self) {
             if (_useCloneTransport) {
-                return [self loadClonedModelData:data operation:operation error:error];
+                KRWModelLoadResult* result = [self loadClonedModelData:data operation:operation error:error];
+                if (result.programHandle) slotHeld = NO;
+                return result;
             }
 
             NSString* uuid = NSUUID.UUID.UUIDString;
@@ -770,6 +743,7 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             NSArray* loadObjects = @[ url, model, options, data ];
             if (result.programHandle != 0) {
                 result.unloadTicket = [self scheduleUnloadModel:model options:options data:data url:url sequence:_sequence operation:operation];
+                slotHeld = NO;
             } else {
                 for (id object in loadObjects) {
                     KRWRemoveHeldObject(_heldObjects, object);
@@ -779,6 +753,7 @@ static BOOL KRWDirectLoadClonedModel(id connection, id model, NSDictionary* opti
             return result;
         }
     } @finally {
+        if (slotHeld) dispatch_semaphore_signal(_loadSlots);
         [admissionLock unlock];
     }
 }
