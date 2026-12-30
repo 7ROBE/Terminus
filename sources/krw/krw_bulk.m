@@ -78,7 +78,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     if (!self.ready) {
         return [self fail:@"bulk session requires initialized kernel I/O" code:84 error:error];
     }
-
     uint64_t control = 0;
     uint64_t originalData = 0;
     uint64_t ackControl = 0;
@@ -91,7 +90,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         __builtin_add_overflow(_target.bulkReadAckDataBase, self.slide, &ackOriginalData) || __builtin_add_overflow(control, 0x18ULL, &primaryPointerField)) {
         return [self fail:@"bulk cache address invariant failed" code:84 error:error];
     }
-
     NSData* prime = BulkHostStatisticsCacheCopy(_target.bulkReadFlavor, _target.bulkReadCount, kBulkPrimeCalls);
     if (!prime || prime.length != windowSize) {
         return [self fail:@"bulk primary-cache prime failed" code:84 error:error];
@@ -100,7 +98,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     if (!ackPrime || ackPrime.length != ackWindowSize) {
         return [self fail:@"bulk acknowledgement-cache prime failed" code:84 error:error];
     }
-
     // Publish cleanup state before either record is frozen. A carrier error
     // can still leave its mapped store visible, so teardown must be able to
     // restore a partially configured session.
@@ -115,7 +112,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     _bulk.ackCurrentData = ackOriginalData;
     _bulk.ackPointerUncertain = NO;
     _bulk.ackReady = NO;
-
     NSError* ackError = nil;
     BOOL freezeAckLast = [self write64MaxAtAddress:ackControl value:UINT64_MAX error:&ackError];
     BOOL freezeAckCurrent = freezeAckLast && [self write64MaxAtAddress:ackControl + 8 value:0x100 error:&ackError];
@@ -124,7 +120,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         [self endBulkReadSessionWithError:nil];
         return [self fail:@"bulk acknowledgement-cache freeze failed" code:84 error:error];
     }
-
     _bulk.ackPointerUncertain = YES;
     KRWModelLoadResult* ackZeroResult = nil;
     KRWModelLoadResult* ackMaxResult = nil;
@@ -152,7 +147,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     [self releaseObservedLoadResult:ackZeroResult];
     [self releaseObservedLoadResult:ackMaxResult];
     _bulk.ackReady = YES;
-
     NSError* freezeError = nil;
     BOOL freezeLast = [self write64MaxAtAddress:control value:UINT64_MAX error:&freezeError];
     BOOL freezeCurrent = freezeLast && [self write64MaxAtAddress:control + 8 value:0x100 error:&freezeError];
@@ -165,7 +159,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         [self endBulkReadSessionWithError:nil];
         return [self fail:@"bulk primary-cache verification failed" code:84 error:error];
     }
-
     // Socket setup uses this temporary reader before public KRW is active.
     // All setup stores call the sealed ANE word writers directly.
     return YES;
@@ -214,7 +207,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     if (!_bulk.pointerUncertain && _bulk.currentData == value) {
         return YES;
     }
-
     const uint64_t previous = _bulk.currentData;
     const BOOL monotonic = !forceExact && !_bulk.pointerUncertain && value > previous;
     _bulk.pointerUncertain = YES;
@@ -231,7 +223,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         issued = [self write64ExactAtAddress:_bulk.control + 0x18 value:value error:error];
     }
     if (!issued) return NO;
-
     if (![self waitForBulkReadDataPointer:value error:error]) {
         return NO;
     }
@@ -264,7 +255,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         size_t pageRemaining = (size_t)(kBulkPageSize - pageOffset);
         size_t amount = MIN(remaining, pageRemaining);
         amount = MIN(amount, windowSize);
-
         // The 16-byte flavor-3 record matches one allocator tag granule.
         // Align every copyout so the kernel memcpy cannot cross into a
         // differently tagged neighboring allocation.
@@ -274,7 +264,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         if (_bulk.currentData != windowStart && ![self setBulkReadDataPointer:windowStart forceExact:NO error:error]) {
             return NO;
         }
-
         uint32_t words[HOST_VM_INFO64_COUNT] = {0};
         mach_msg_type_number_t hostCount = 0;
         kern_return_t hostReturn = BulkHostStatisticsFill(_target.bulkReadFlavor, _target.bulkReadCount, 1, words, &hostCount);
@@ -293,7 +282,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
 
 - (BOOL)endBulkReadSessionWithError:(NSError**)error {
     if (!_bulk.active) return YES;
-
     if (!_bulk.ackReady) {
         // A begin that failed before the acknowledgement cache was ready
         // leaves the session half configured, and the ordered restore path
@@ -316,7 +304,6 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
         }
         return YES;
     }
-
     BOOL result = [self performBulkReadSessionTeardownWithError:error];
     if (!result) {
         // Even when an ordered restore step failed, stop routing reads
@@ -329,13 +316,11 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
 
 - (BOOL)performBulkReadSessionTeardownWithError:(NSError**)error {
     if (!_bulk.active) return YES;
-
     NSError* restoreError = nil;
     BOOL restored = [self setBulkReadDataPointer:_bulk.originalData forceExact:_bulk.pointerUncertain error:&restoreError];
     if (!restored) {
         return [self fail:[NSString stringWithFormat:@"bulk data-pointer restore failed: %@", restoreError.localizedDescription ?: @"unknown"] code:86 error:error];
     }
-
     BOOL ackRestored = YES;
     KRWModelLoadResult* ackRestoreZero = nil;
     KRWModelLoadResult* ackRestoreMax = nil;
@@ -364,13 +349,11 @@ static NSData* BulkHostStatisticsCacheCopy(host_flavor_t flavor, mach_msg_type_n
     if (!ackRestored) {
         return [self fail:[NSString stringWithFormat:@"bulk acknowledgement-pointer restore failed: %@", restoreError.localizedDescription ?: @"unknown"] code:86 error:error];
     }
-
     if (![self rearmBulkControl:_bulk.ackControl flavor:_target.bulkReadAckFlavor count:_target.bulkReadAckCount error:error] || ![self rearmBulkControl:_bulk.control
                                                                                                                                                   flavor:_target.bulkReadFlavor
                                                                                                                                                    count:_target.bulkReadCount
                                                                                                                                                    error:error])
         return NO;
-
     memset(&_bulk, 0, sizeof(_bulk));
     return YES;
 }
