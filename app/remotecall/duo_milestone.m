@@ -209,9 +209,8 @@ static BOOL RCQuiesceTransport(uint32_t timeoutMs, NSError** error, NSString* ph
 }
 
 static BOOL RCReadPointer(uint64_t address, uint64_t* value, NSError** error, NSString* label) {
-    NSString* reason = nil;
-    if (!RCDemoReadPointer(address, value, &reason)) {
-        if (error) *error = RCError(20, [NSString stringWithFormat:@"%@: %@", label, reason ?: @"invalid pointer"]);
+    if (!RCDemoReadPointer(address, value)) {
+        if (error) *error = RCError(20, [NSString stringWithFormat:@"%@ is not a valid kernel pointer", label]);
         return NO;
     }
     return YES;
@@ -257,9 +256,8 @@ static BOOL RCExceptionActionPortsAreClear(uint64_t rawActions, exception_mask_t
 
 static BOOL RCResolveProcByName(const char* wanted, uint64_t* procOut, pid_t* pidOut, NSError** error) {
     pid_t pid = RCDemoPIDForName(wanted);
-    NSString* reason = nil;
-    if (pid <= 1 || !RCDemoResolveProcByPID(pid, procOut, &reason)) {
-        if (error) *error = RCError(24, reason ?: [NSString stringWithFormat:@"process %s was not found", wanted]);
+    if (pid <= 1 || !RCDemoResolveProcByPID(pid, procOut)) {
+        if (error) *error = RCError(24, [NSString stringWithFormat:@"process %s was not found", wanted]);
         return NO;
     }
     if (pidOut) *pidOut = pid;
@@ -267,9 +265,8 @@ static BOOL RCResolveProcByName(const char* wanted, uint64_t* procOut, pid_t* pi
 }
 
 static BOOL RCResolvePortKobject(uint64_t selfTask, mach_port_t name, uint64_t* threadOut, NSError** error) {
-    NSString* reason = nil;
-    if (!RCDemoResolvePortKobject(selfTask, name, threadOut, &reason)) {
-        if (error) *error = RCError(29, reason ?: @"invalid thread kobject");
+    if (!RCDemoResolvePortKobject(selfTask, name, threadOut)) {
+        if (error) *error = RCError(29, @"invalid thread kobject");
         return NO;
     }
     return YES;
@@ -786,7 +783,6 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     }
     const KRWDuoRemoteCallOffsets* o = &kKRWDuoRemoteCallOffsetsCurrent;
     NSError* operationError = nil;
-    NSString* taskReason = nil;
     mach_port_t dummyThreadMach = MACH_PORT_NULL;
     mach_port_t exceptionPort = MACH_PORT_NULL;
     uint64_t selfTask = 0;
@@ -825,8 +821,8 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     if (!RCResolveProcByName("SpringBoard", &targetProc, &springBoardPID, &operationError)) {
         goto cleanup;
     }
-    if (!RCDemoResolveTaskForProc(targetProc, &targetTask, &taskReason)) {
-        operationError = RCError(24, taskReason ?: @"process task lookup failed");
+    if (!RCDemoResolveTaskForProc(targetProc, &targetTask)) {
+        operationError = RCError(24, @"process task lookup failed");
         goto cleanup;
     }
     BOOL translateSharedCache = o->task_shared_region_slide != 0;

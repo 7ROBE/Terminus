@@ -59,20 +59,20 @@ FOUNDATION_EXPORT const RCDemoLayout* _Nullable RCDemoCurrentLayout(void);
 /// The result keeps the allocation tag used by 42-bit kernel memory.
 FOUNDATION_EXPORT uint64_t RCDemoPointerForAccess(uint64_t raw);
 FOUNDATION_EXPORT BOOL RCDemoKernelPointer(uint64_t value);
-FOUNDATION_EXPORT BOOL RCDemoReadPointer(uint64_t address, uint64_t* value, NSString* _Nullable* _Nullable error);
+FOUNDATION_EXPORT BOOL RCDemoReadPointer(uint64_t address, uint64_t* value);
 
 /// Resolves a live proc object through the exact kernel's PID hash. The PID
 /// comes from user space. The returned address is a canonical kernel byte
 /// address for this boot.
-FOUNDATION_EXPORT BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc, NSString* _Nullable* _Nullable error);
+FOUNDATION_EXPORT BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc);
 
 /// Resolves the task owned by a proc through the live proc and proc_ro
 /// relationship. Both addresses are canonical kernel byte addresses.
-FOUNDATION_EXPORT BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task, NSString* _Nullable* _Nullable error);
+FOUNDATION_EXPORT BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task);
 
 /// Resolves one Mach port name in the given task to its kernel object. The
 /// task owns the IPC table and each entry for the lifetime of its port.
-FOUNDATION_EXPORT BOOL RCDemoResolvePortKobject(uint64_t task, mach_port_t port, uint64_t* object, NSString* _Nullable* _Nullable error);
+FOUNDATION_EXPORT BOOL RCDemoResolvePortKobject(uint64_t task, mach_port_t port, uint64_t* object);
 
 /// Finds a live process ID through libproc without a kernel list walk.
 FOUNDATION_EXPORT pid_t RCDemoPIDForName(const char* name);

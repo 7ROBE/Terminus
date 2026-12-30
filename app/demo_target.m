@@ -68,11 +68,8 @@ BOOL RCDemoKernelPointer(uint64_t value) {
     return gLayoutReady && RCKernelPointer(value, gLayout.kernel_va_bits);
 }
 
-BOOL RCDemoReadPointer(uint64_t address, uint64_t* value, NSString** error) {
-    if (!gLayoutReady || !value || !RCReadPointer(address, gLayout.kernel_va_bits, value)) {
-        return RCFail(error, @"kernel pointer read failed");
-    }
-    return YES;
+BOOL RCDemoReadPointer(uint64_t address, uint64_t* value) {
+    return gLayoutReady && value && RCReadPointer(address, gLayout.kernel_va_bits, value);
 }
 
 static uint64_t RCDecodeSMRPointer(uint64_t raw, uint32_t bits) {
@@ -251,25 +248,16 @@ const RCDemoLayout* RCDemoCurrentLayout(void) {
     return gLayoutReady ? &gLayout : NULL;
 }
 
-BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc, NSString** error) {
-    if (!gLayoutReady || pid <= 0 || !proc) {
-        return RCFail(error, @"RemoteCall layout is not ready");
-    }
-    return RCResolveProc(&gLayout, pid, proc) || RCFail(error, @"PID hash lookup failed");
+BOOL RCDemoResolveProcByPID(pid_t pid, uint64_t* proc) {
+    return gLayoutReady && pid > 0 && proc && RCResolveProc(&gLayout, pid, proc);
 }
 
-BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task, NSString** error) {
-    if (!gLayoutReady) {
-        return RCFail(error, @"RemoteCall layout is not ready");
-    }
-    return RCResolveTask(&gLayout, proc, task) || RCFail(error, @"process ownership validation failed");
+BOOL RCDemoResolveTaskForProc(uint64_t proc, uint64_t* task) {
+    return gLayoutReady && RCResolveTask(&gLayout, proc, task);
 }
 
-BOOL RCDemoResolvePortKobject(uint64_t task, mach_port_t port, uint64_t* object, NSString** error) {
-    if (!gLayoutReady || !MACH_PORT_VALID(port)) {
-        return RCFail(error, @"RemoteCall layout or Mach port is invalid");
-    }
-    return RCResolvePortKobject(&gLayout, task, port, object) || RCFail(error, @"Mach port lookup failed");
+BOOL RCDemoResolvePortKobject(uint64_t task, mach_port_t port, uint64_t* object) {
+    return gLayoutReady && MACH_PORT_VALID(port) && RCResolvePortKobject(&gLayout, task, port, object);
 }
 
 static BOOL RCPIDNameMatches(pid_t pid, const char* name) {
