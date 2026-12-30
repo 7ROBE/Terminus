@@ -810,14 +810,13 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     BOOL guardPatched = NO, guardFieldsPatched = NO;
     BOOL injectionPatched = NO;
     BOOL postWakeRestored = NO;
-    BOOL firstExceptionReceived = NO, firstExceptionReplied = NO;
-    BOOL returnExceptionReceived = NO, returnExceptionReplied = NO;
+    BOOL firstTrapReceived = NO, pendingActive = NO;
     BOOL targetParked = NO;
     BOOL postTargetQuiesced = NO;
     BOOL targetNoPtrauthEnabled = NO;
     RCDuoAddressSpace addressSpace = {0};
-    RCDuoExceptionMessage firstException = {0};
-    RCDuoExceptionMessage returnException = {0};
+    RCDuoExceptionMessage pending = {0};
+    RCDuoThreadState originalState = {0};
     BOOL success = NO;
 
     RCLog(logger, @"RC DUO BEGIN slide=0x%016llx", info.kernelSlide);
@@ -981,73 +980,38 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     injectionPatched = YES;
     RCLog(logger, @"RC DUO INJECT ast=0x%x code=0x%016llx state=issued", RCASTGuard, guardCode);
 
-    if (!RCWaitException(exceptionPort, &firstException, 10000, &operationError, @"SpringBoard EXC_GUARD")) {
-        goto cleanup;
-    }
-    firstExceptionReceived = YES;
-    if (!RCExceptionIsInjectedGuard(&firstException, guardCode)) {
-        operationError = RCError(
-            65, [NSString stringWithFormat:@"first trap was not the injected EXC_GUARD: exception=%u code=0x%016llx", firstException.exception, firstException.codeCount ? firstException.code[0] : 0]);
+    if (!RCWaitException(exceptionPort, &pending, 10000, &operationError, @"SpringBoard EXC_GUARD")) goto cleanup;
+    pendingActive = firstTrapReceived = YES;
+    if (!RCExceptionIsInjectedGuard(&pending, guardCode)) {
+        operationError = RCError(65, [NSString stringWithFormat:@"first trap was not the injected EXC_GUARD: exception=%u code=0x%016llx", pending.exception,
+                                                               pending.codeCount ? pending.code[0] : 0]);
         goto cleanup;
     }
     if (!RCDuoWorkerIOTRORestore(&gRCDuoWorkerIO, &operationError)) goto cleanup;
     postWakeRestored = YES;
     guardFieldsPatched = NO;
     injectionPatched = NO;
-    RCLog(logger, @"RC DUO TRAP exception=%u pc=0x%016llx lr=0x%016llx sp=0x%016llx flags=0x%x", firstException.exception, firstException.state.pc, firstException.state.lr, firstException.state.sp,
-          firstException.state.flags);
-    if (!targetNoPtrauthEnabled || !(firstException.state.flags & RCArmThreadState64NoPtrauth) || !firstException.state.pc || firstException.state.pc > kDuoUserVAMask || !firstException.state.sp ||
-        firstException.state.sp > kDuoUserVAMask) {
-        operationError = RCError(168, [NSString stringWithFormat:@"target did not deliver canonical NO_PTRAUTH state: pc=0x%016llx sp=0x%016llx flags=0x%x", firstException.state.pc,
-                                                                 firstException.state.sp, firstException.state.flags]);
+    originalState = pending.state;
+    RCLog(logger, @"RC DUO TRAP exception=%u pc=0x%016llx lr=0x%016llx sp=0x%016llx flags=0x%x", pending.exception, originalState.pc, originalState.lr, originalState.sp, originalState.flags);
+    if (!targetNoPtrauthEnabled || !(originalState.flags & RCArmThreadState64NoPtrauth) || !originalState.pc || originalState.pc > kDuoUserVAMask || !originalState.sp ||
+        originalState.sp > kDuoUserVAMask) {
+        operationError = RCError(168, @"target did not deliver a canonical no-ptrauth state");
         goto cleanup;
     }
 
-    RCDuoThreadState callState = firstException.state;
-    callState.flags &= ~(RCArmThreadState64IBSignedLR | RCArmThreadState64KernelSignedPC | RCArmThreadState64KernelSignedLR);
-    callState.pc = targetGetpid;
-    callState.lr = UINT64_C(0x401);
-    if (!RCPrepareCrossProcessExceptionReply(targetThread, targetOriginalOptions, @"dispatch", &operationError)) goto cleanup;
-    RCLog(logger, @"RC DUO DISPATCH mode=no-ptrauth pc=0x%016llx lr=0x401 post_trap_krw=options-clear", targetGetpid);
-    memset(callState.x, 0, 8 * sizeof(callState.x[0]));
-    if (!RCReplyException(&firstException, &callState, &operationError, @"SpringBoard getpid")) goto cleanup;
-    firstExceptionReplied = YES;
-
-    // Once execution has been dispatched, this port must remain actively
-    // serviced until the target parks at the return sentinel.
-    if (!RCWaitException(exceptionPort, &returnException, MACH_MSG_TIMEOUT_NONE, &operationError, @"SpringBoard getpid return")) {
-        goto cleanup;
-    }
-    returnExceptionReceived = YES;
-    pid_t observedPID = (pid_t)returnException.state.x[0];
-    BOOL validReturnTrap = returnException.exception == EXC_BAD_ACCESS && returnException.codeCount >= 2 && returnException.code[1] == 0x401;
-    RCLog(logger, @"RC DUO RETURN exception=%u code0=0x%016llx code1=0x%016llx pc=0x%016llx x0=0x%016llx valid=%d", returnException.exception, returnException.codeCount ? returnException.code[0] : 0,
-          returnException.codeCount >= 2 ? returnException.code[1] : 0, returnException.state.pc, returnException.state.x[0], validReturnTrap);
-
-    BOOL pendingActive = YES;
-    BOOL overlayPassed = NO;
-    RCDuoThreadState phaseOriginalState = firstException.state;
-    if (validReturnTrap && observedPID == springBoardPID) {
-        overlayPassed = RCDuoRunOverlay(&addressSpace, targetThread, targetOriginalOptions, exceptionPort, &returnException, &pendingActive, logger, &operationError);
-    } else if (!operationError) {
-        operationError = RCError(46, [NSString stringWithFormat:@"remote getpid preflight returned %d, expected %d", observedPID, springBoardPID]);
-    }
-    returnExceptionReplied = !pendingActive;
-    if (pendingActive) {
-        returnExceptionReceived = YES;
-        validReturnTrap = returnException.exception == EXC_BAD_ACCESS && returnException.codeCount >= 2 && returnException.code[1] == UINT64_C(0x401);
-        firstException.state = phaseOriginalState;
-    } else {
-        returnExceptionReceived = NO;
-        validReturnTrap = NO;
+    uint64_t remotePID = 0;
+    BOOL getpidPassed = RCDuoRemoteDispatch(&addressSpace, targetThread, targetOriginalOptions, exceptionPort, &pending, &pendingActive, (uint64_t)(uintptr_t)getpidSymbol, NULL, 0,
+                                             &remotePID, &operationError, @"getpid");
+    pid_t observedPID = (pid_t)remotePID;
+    BOOL overlayPassed = getpidPassed && observedPID == springBoardPID &&
+                         RCDuoRunOverlay(&addressSpace, targetThread, targetOriginalOptions, exceptionPort, &pending, &pendingActive, logger, &operationError);
+    if (getpidPassed && observedPID != springBoardPID && !operationError) {
+        operationError = RCError(46, [NSString stringWithFormat:@"remote getpid returned %d, expected %d", observedPID, springBoardPID]);
     }
 
-    // A second GUARD exception means the kernel rejected the modified first
-    // reply. Never send the first exception's state as the reply to that
-    // different exception. A normal 0x401 return trap gets the exact original
-    // NO_PTRAUTH snapshot captured after the target machine flag was enabled.
     if (!pendingActive) goto cleanup;
-    RCDuoThreadState restoreState = validReturnTrap ? firstException.state : returnException.state;
+    BOOL validReturnTrap = pending.exception == EXC_BAD_ACCESS && pending.codeCount >= 2 && pending.code[1] == UINT64_C(0x401);
+    RCDuoThreadState restoreState = validReturnTrap ? originalState : pending.state;
     if (validReturnTrap && (!(restoreState.flags & RCArmThreadState64NoPtrauth) || !restoreState.pc || restoreState.pc > kDuoUserVAMask || !restoreState.sp || restoreState.sp > kDuoUserVAMask)) {
         operationError = RCError(168, @"final restore state was not the canonical NO_PTRAUTH snapshot");
         goto cleanup;
@@ -1055,21 +1019,15 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     if (!RCWrite64(guardWordAddress, originalGuardWord, &operationError, @"task_exc_guard restore")) goto cleanup;
     guardPatched = NO;
     if (!RCPrepareCrossProcessExceptionReply(targetThread, targetOriginalOptions, @"restore", &operationError)) goto cleanup;
-    RCLog(logger, @"RC DUO RESTORE fields=exact state=%@ handler=retained", validReturnTrap ? @"no-ptrauth-first-exception" : @"second-exception-verbatim");
-    if (!RCReplyException(&returnException, &restoreState, &operationError, @"SpringBoard original state")) goto cleanup;
-    returnExceptionReplied = YES;
+    if (!RCReplyException(&pending, &restoreState, &operationError, @"SpringBoard original state")) goto cleanup;
+    pendingActive = NO;
 
     /* A rejected state reply re-delivers the 0x401 fault immediately. Keep
      * servicing the port long enough to prove that SpringBoard actually left
      * exception delivery instead of declaring success and causing a respring. */
-    RCDuoExceptionMessage repeatedException = {0};
-    if (RCWaitException(exceptionPort, &repeatedException, 750, NULL, @"SpringBoard restore verification")) {
-        returnException = repeatedException;
-        returnExceptionReceived = YES;
-        returnExceptionReplied = NO;
-        operationError = RCError(
-            169, [NSString stringWithFormat:@"final restore was rejected: exception=%u code0=0x%016llx code1=0x%016llx pc=0x%016llx", repeatedException.exception,
-                                            repeatedException.codeCount ? repeatedException.code[0] : 0, repeatedException.codeCount >= 2 ? repeatedException.code[1] : 0, repeatedException.state.pc]);
+    if (RCWaitException(exceptionPort, &pending, 750, NULL, @"SpringBoard restore verification")) {
+        pendingActive = YES;
+        operationError = RCError(169, @"final thread-state restore was rejected");
         goto cleanup;
     }
     RCLog(logger, @"RC DUO RESTORE verified=1 repeat_exception=0");
@@ -1080,17 +1038,7 @@ static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     if (!RCQuiesceTransport(180000, &operationError, @"post-target-resume")) goto cleanup;
     postTargetQuiesced = YES;
 
-    if (!validReturnTrap) {
-        operationError = RCError(61, [NSString stringWithFormat:@"remote dispatch did not reach 0x401: exception=%u code0=0x%016llx code1=0x%016llx", returnException.exception,
-                                                                returnException.codeCount ? returnException.code[0] : 0, returnException.codeCount >= 2 ? returnException.code[1] : 0]);
-        goto cleanup;
-    }
     RCLog(logger, @"RC DUO RESULT function=getpid value=%d expected=%d", observedPID, springBoardPID);
-
-    if (observedPID != springBoardPID) {
-        operationError = RCError(46, [NSString stringWithFormat:@"remote getpid returned %d, expected %d", observedPID, springBoardPID]);
-        goto cleanup;
-    }
     if (!overlayPassed) {
         if (!operationError) operationError = RCError(167, @"RemoteCall overlay failed");
         goto cleanup;
@@ -1176,7 +1124,7 @@ cleanup:
             operationError = restoreError;
         }
     }
-    targetParked = (firstExceptionReceived && !firstExceptionReplied) || (returnExceptionReceived && !returnExceptionReplied);
+    targetParked = pendingActive;
     // Once AST has been issued, an absent trap is not recoverable through the
     // slow carrier: the target may consume the bit while a read is in flight.
     // If a trap did arrive, the kernel-provided state below is the recovery.
@@ -1189,7 +1137,8 @@ cleanup:
         BOOL fieldsRestored = RCWrite64(machInfoAddress, originalMachInfo, NULL, @"cleanup mach_exc info") && RCWrite64(codeAddress, originalCode, NULL, @"cleanup mach_exc code");
         if (fieldsRestored) guardFieldsPatched = NO;
     }
-    if (!injectionPatched && guardPatched && (targetParked || !actionsMayBeInstalled) && !(firstExceptionReceived && !firstExceptionReplied && !returnExceptionReceived)) {
+    BOOL firstGuardPending = pendingActive && firstTrapReceived && pending.exception == EXC_GUARD;
+    if (!injectionPatched && guardPatched && (targetParked || !actionsMayBeInstalled) && !firstGuardPending) {
         if (RCWrite64(guardWordAddress, originalGuardWord, NULL, @"cleanup task_exc_guard")) {
             guardPatched = NO;
             RCLog(logger, @"RC DUO CLEANUP guard_restored=1 exact_store=1");
@@ -1205,27 +1154,14 @@ cleanup:
         gRCDuoWorkerIOQuarantined = YES;
         RCLog(logger, @"RC DUO CLEANUP target_handler_retained=1 reason=threads-ro-rotated reboot_required=1");
     }
-    if (!success && firstExceptionReceived && !firstExceptionReplied) {
+    if (!success && pendingActive) {
         NSError* replyError = nil;
-        if (!RCPrepareCrossProcessExceptionReply(targetThread, targetOriginalOptions, @"failure-first", &replyError) ||
-            !RCReplyException(&firstException, &firstException.state, &replyError, @"failure restore")) {
+        const RCDuoThreadState* failureState = targetNoPtrauthEnabled && (originalState.flags & RCArmThreadState64NoPtrauth) ? &originalState : &pending.state;
+        if (!RCPrepareCrossProcessExceptionReply(targetThread, targetOriginalOptions, @"failure", &replyError) || !RCReplyException(&pending, failureState, &replyError, @"failure restore")) {
             RCLog(logger, @"RC DUO CLEANUP reply_failed=%@", replyError.localizedDescription ?: @"unknown");
         } else {
-            firstExceptionReplied = YES;
+            pendingActive = NO;
             targetParked = NO;
-        }
-    }
-    if (!success && returnExceptionReceived && !returnExceptionReplied) {
-        NSError* replyError = nil;
-        const RCDuoThreadState* failureState =
-            (targetNoPtrauthEnabled && firstExceptionReceived && (firstException.state.flags & RCArmThreadState64NoPtrauth)) ? &firstException.state : &returnException.state;
-        if (RCPrepareCrossProcessExceptionReply(targetThread, targetOriginalOptions, @"failure-return", &replyError) &&
-            RCReplyException(&returnException, failureState, &replyError, @"return failure restore")) {
-            returnExceptionReplied = YES;
-            targetParked = NO;
-            RCLog(logger, @"RC DUO CLEANUP return_restored=%@", failureState == &firstException.state ? @"no-ptrauth-original" : @"delivered-state");
-        } else {
-            RCLog(logger, @"RC DUO CLEANUP return_reply_failed=%@", replyError.localizedDescription ?: @"unknown");
         }
     }
     if (!injectionPatched && guardPatched && !targetParked) {
