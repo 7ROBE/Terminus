@@ -11,35 +11,22 @@ static void clear_error(void) {
     g_last_error = @"";
 }
 
-static void log_message(NSString* message) {
-    if (g_logger) g_logger(message ?: @"");
-}
-
 // Initialization can fail after a temporary read session redirects a cache,
 // after ANE work starts, or after the socket carrier owns kernel state. Restore
 // cache pointers, drain ANE work, then release the selected carrier in that
 // order. A failed step retains the context for krw_deinit or the next krw_init.
 static BOOL cleanup_context(NSString** details) {
     if (!g_ctx) return YES;
-    NSError* bulkError = nil;
-    if (![g_ctx endBulkReadSessionWithError:&bulkError]) {
-        if (details) {
-            *details = [NSString stringWithFormat:@"bulk: %@", bulkError.localizedDescription ?: @"restore failed"];
-        }
+    if (![g_ctx endBulkReadSession]) {
+        if (details) *details = [NSString stringWithFormat:@"bulk: %@", g_ctx.errorMessage];
         return NO;
     }
-    NSError* quiesceError = nil;
-    if (![g_ctx quiesceTransportWithTimeout:kTransportQuiesceTimeout error:&quiesceError]) {
-        if (details) {
-            *details = [NSString stringWithFormat:@"transport: %@", quiesceError.localizedDescription ?: @"drain failed"];
-        }
+    if (![g_ctx quiesceTransportWithTimeout:kTransportQuiesceTimeout]) {
+        if (details) *details = [NSString stringWithFormat:@"transport: %@", g_ctx.errorMessage];
         return NO;
     }
-    NSError* teardownError = nil;
-    if (![g_ctx teardownWithError:&teardownError]) {
-        if (details) {
-            *details = [NSString stringWithFormat:@"carrier: %@", teardownError.localizedDescription ?: @"restore failed"];
-        }
+    if (![g_ctx teardown]) {
+        if (details) *details = [NSString stringWithFormat:@"carrier: %@", g_ctx.errorMessage];
         return NO;
     }
     g_ctx.ready = NO;
@@ -57,7 +44,7 @@ static int fail_initialization(KRWStatus status, NSString* message) {
 
 static int set_error(KRWStatus status, NSString* message) {
     g_last_error = [message copy] ?: @"unknown KRW error";
-    log_message([NSString stringWithFormat:@"KRW error %ld: %@", (long)status, g_last_error]);
+    if (g_logger) g_logger([NSString stringWithFormat:@"KRW error %ld: %@", (long)status, g_last_error]);
     return (int)status;
 }
 
@@ -80,7 +67,7 @@ int krw_init(krw_log_block_t logger) {
     @synchronized(KRWContext.class) {
         if (logger) g_logger = [logger copy];
         if (g_ctx.primitiveActive) {
-            clear_error();
+            g_last_error = @"";
             return KRWStatusOK;
         }
         if (g_ctx) {
@@ -90,19 +77,17 @@ int krw_init(krw_log_block_t logger) {
             }
         }
         g_ctx = [[KRWContext alloc] initWithLogger:g_logger];
-        NSError* error = nil;
-        if (![g_ctx initializeWithError:&error]) {
-            return fail_initialization(KRWStatusPrimitiveFailed, error.localizedDescription ?: @"KRW initialization failed");
+        if (![g_ctx initialize]) {
+            return fail_initialization(KRWStatusPrimitiveFailed, g_ctx.errorMessage);
         }
         if (!g_ctx.ready) {
             return fail_initialization(KRWStatusNotReady, @"KRW initialization returned not-ready");
         }
-        if (![g_ctx activatePrimitiveWithError:&error]) {
-            NSString* message = error.localizedDescription ?: @"KRW primitive activation failed";
-            return fail_initialization(KRWStatusPrimitiveFailed, message);
+        if (![g_ctx activatePrimitive]) {
+            return fail_initialization(KRWStatusPrimitiveFailed, g_ctx.errorMessage);
         }
-        clear_error();
-        log_message([NSString stringWithFormat:@"KRW ready: slide=%@ base=%@", krw_hex(g_ctx.slide), krw_hex(g_ctx.runtimeKernelBase)]);
+        g_last_error = @"";
+        if (g_logger) g_logger([NSString stringWithFormat:@"KRW ready: slide=%@ base=%@", krw_hex(g_ctx.slide), krw_hex(g_ctx.runtimeKernelBase)]);
         return KRWStatusOK;
     }
 }
@@ -113,9 +98,9 @@ int krw_deinit(void) {
         if (!cleanup_context(&cleanupDetails)) {
             return set_error(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"KRW cleanup incomplete: %@", cleanupDetails ?: @"unknown failure"]);
         }
-        log_message(@"KRW stopped");
+        if (g_logger) g_logger(@"KRW stopped");
         g_logger = nil;
-        clear_error();
+        g_last_error = @"";
         return KRWStatusOK;
     }
 }
@@ -124,11 +109,10 @@ int krw_kreadbuf(uint64_t address, void* output, size_t size) {
     @synchronized(KRWContext.class) {
         int status = validate_buffer(address, output, size, @"kreadbuf");
         if (status != KRWStatusOK || size == 0) return status;
-        NSError* error = nil;
-        if (![g_ctx readAtAddress:address output:output size:size error:&error]) {
-            return set_error(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kreadbuf %@ failed: %@", krw_hex(address), error.localizedDescription ?: @"unknown error"]);
+        if (![g_ctx readAtAddress:address output:output size:size]) {
+            return set_error(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kreadbuf %@ failed: %@", krw_hex(address), g_ctx.errorMessage]);
         }
-        clear_error();
+        g_last_error = @"";
         return KRWStatusOK;
     }
 }
@@ -137,18 +121,11 @@ int krw_kwrite64(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
         int status = validate_buffer(address, &value, sizeof(value), @"kwrite64");
         if (status != KRWStatusOK || (address & 7)) return status != KRWStatusOK ? status : set_error(KRWStatusInvalidArgument, @"kwrite64 address is not aligned");
-        NSError* error = nil;
-        if (![g_ctx writeAtAddress:address input:&value size:sizeof(value) error:&error]) {
-            return set_error(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwrite64 %@ failed: %@", krw_hex(address), error.localizedDescription ?: @"unknown error"]);
+        if (![g_ctx writeAtAddress:address input:&value size:sizeof(value)]) {
+            return set_error(KRWStatusPrimitiveFailed, [NSString stringWithFormat:@"kwrite64 %@ failed: %@", krw_hex(address), g_ctx.errorMessage]);
         }
-        clear_error();
+        g_last_error = @"";
         return KRWStatusOK;
-    }
-}
-
-BOOL krw_is_ready(void) {
-    @synchronized(KRWContext.class) {
-        return g_ctx.primitiveActive;
     }
 }
 
@@ -175,7 +152,7 @@ int krw_resolved_layout(KRWKernelLayout* layout) {
         if (!layout) return set_error(KRWStatusInvalidArgument, @"missing resolved-layout output");
         if (!g_ctx.primitiveActive) return set_error(KRWStatusNotReady, @"resolved layout is unavailable");
         *layout = g_ctx->_layout;
-        clear_error();
+        g_last_error = @"";
         return KRWStatusOK;
     }
 }
@@ -184,29 +161,21 @@ int krw_kwrite64_exact_noreadback(uint64_t address, uint64_t value) {
     @synchronized(KRWContext.class) {
         if (!g_ctx.primitiveActive || ![g_ctx isStableSocketCarrierActive]) return set_error(KRWStatusNotReady, @"no-readback write requires the socket carrier");
         if (address & 7) return set_error(KRWStatusInvalidArgument, @"no-readback write address is not aligned");
-        NSError* error = nil;
-        if (![g_ctx socketCarrierStoreChunkAtAddress:address input:&value size:sizeof(value) error:&error]) {
-            return set_error(KRWStatusPrimitiveFailed, error.localizedDescription ?: @"socket no-readback write failed");
+        if (![g_ctx socketCarrierStoreChunkAtAddress:address input:&value size:sizeof(value)]) {
+            return set_error(KRWStatusPrimitiveFailed, g_ctx.errorMessage);
         }
-        clear_error();
+        g_last_error = @"";
         return KRWStatusOK;
-    }
-}
-
-BOOL krw_uses_socket_carrier(void) {
-    @synchronized(KRWContext.class) {
-        return g_ctx.primitiveActive && [g_ctx isStableSocketCarrierActive];
     }
 }
 
 int krw_transport_quiesce(uint32_t timeout_ms) {
     @synchronized(KRWContext.class) {
         if (!g_ctx) return set_error(KRWStatusNotReady, @"transport quiesce has no context");
-        NSError* error = nil;
-        if (![g_ctx quiesceTransportWithTimeout:(NSTimeInterval)timeout_ms / 1000.0 error:&error]) {
-            return set_error(KRWStatusPrimitiveFailed, error.localizedDescription ?: @"ANE unload drain failed");
+        if (![g_ctx quiesceTransportWithTimeout:(NSTimeInterval)timeout_ms / 1000.0]) {
+            return set_error(KRWStatusPrimitiveFailed, g_ctx.errorMessage);
         }
-        clear_error();
+        g_last_error = @"";
         return KRWStatusOK;
     }
 }

@@ -35,11 +35,8 @@ NSString* krw_hex(uint64_t value) {
 }
 
 uint32_t krw_read_u32(NSData* data, NSUInteger offset) {
-    if (offset > data.length || sizeof(uint32_t) > data.length - offset) {
-        return 0;
-    }
     uint32_t value = 0;
-    memcpy(&value, (const uint8_t*)data.bytes + offset, sizeof(value));
+    if (offset <= data.length && sizeof(value) <= data.length - offset) memcpy(&value, (const uint8_t*)data.bytes + offset, sizeof(value));
     return value;
 }
 

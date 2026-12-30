@@ -655,8 +655,7 @@ static BOOL RCDuoRunOverlay(RCDuoAddressSpace* space, uint64_t targetThread, uin
 static BOOL RCRunDuoRemoteCall(krw_log_block_t logger, NSError** error) {
     if (gRCDuoWorkerIOQuarantined) return RCFail(error, 2, @"a previous RemoteCall retained unsafe kernel state; reboot required");
     if (!RCDemoCurrentLayout()) return RCFail(error, 1, @"RemoteCall requires a resolved layout");
-    if (!krw_is_ready()) return RCFail(error, 2, @"KRW is not initialized");
-    if (!krw_uses_socket_carrier()) return RCFail(error, 2, @"RemoteCall requires the verified socket carrier");
+    if (!krw_info().kernelBase) return RCFail(error, 2, @"KRW is not initialized");
     KRWInfo info = krw_info();
     // Require the live worker created for this KRW session.
     if (!gRCDuoWorkerIO.state || gRCDuoWorkerIO.pendingScript) return RCFail(error, 68, @"RemoteCall requires an authenticated worker I/O session on this boot");

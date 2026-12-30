@@ -64,23 +64,12 @@ static NSData* clone_mlir_for_architecture(NSString* architecture, BOOL legacyMP
     return [retargeted copy];
 }
 
-static NSString* model_operation_name(KRWModelOperation operation) {
-    return operation == KRWModelOperationZero ? @"zero" : operation == KRWModelOperationMaximum ? @"max" : operation == KRWModelOperationExactWrite ? @"exact" : nil;
-}
-
-@interface KRWModelUnloadTicket : NSObject
+@interface KRWModelLoadResult ()
 @property(nonatomic, strong) id model;
 @property(nonatomic, strong) NSDictionary* options;
 @property(nonatomic, strong) NSData* data;
 @property(nonatomic, strong) NSURL* url;
 @property(nonatomic) BOOL claimed;
-@end
-
-@implementation KRWModelUnloadTicket
-@end
-
-@interface KRWModelLoadResult ()
-@property(nonatomic, strong, nullable) KRWModelUnloadTicket* unloadTicket;
 @end
 
 @implementation KRWModelLoadResult
@@ -98,18 +87,8 @@ static BOOL is_transient_resource_error(NSError* error) {
     return NO;
 }
 
-static void remove_held_object(NSMutableArray* objects, id object) {
-    NSUInteger index = [objects indexOfObjectIdenticalTo:object];
-    if (index != NSNotFound) [objects removeObjectAtIndex:index];
-}
-
-static NSError* transport_error(NSInteger code, NSString* description) {
-    return [NSError errorWithDomain:kTransportErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : description ?: @"ANE transport error"}];
-}
-
-static BOOL transport_fail(NSError** output, NSError* error) {
-    if (output) *output = error;
-    return NO;
+static NSError* transport_error(NSString* description) {
+    return [NSError errorWithDomain:kTransportErrorDomain code:1 userInfo:@{NSLocalizedDescriptionKey : description ?: @"ANE transport error"}];
 }
 
 static id safe_value(id object, NSString* key) {
@@ -151,13 +130,16 @@ static BOOL hydrate_cloned_model(id model, NSDictionary* attributes, uint64_t pr
     return YES;
 }
 
-static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* options, unsigned int qos, NSError** resultError, NSException** resultException, uint64_t* resultHandle,
-                                     uint32_t* resultNumInputs, uint32_t* resultNumOutputs) {
+static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* options, unsigned int qos, KRWModelLoadResult* result) {
+    result.loaded = NO;
+    result.exceptionRaised = NO;
+    result.loadError = nil;
+    result.programHandle = 0;
+    result.numInputs = 0;
+    result.numOutputs = 0;
     SEL selector = NSSelectorFromString(@"loadModel:sandboxExtension:options:qos:withReply:");
     if (!connection || ![connection respondsToSelector:selector]) {
-        if (resultError) {
-            *resultError = transport_error(21, @"aned clone connection lacks direct-load selector");
-        }
+        result.loadError = transport_error(@"aned clone connection lacks direct-load selector");
         return NO;
     }
     __block BOOL success = NO;
@@ -187,39 +169,34 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
     }
     long waitResult = caught ? 0 : dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCloneLoadTimeout * NSEC_PER_SEC)));
     if (caught) {
-        if (resultException) *resultException = caught;
+        result.exceptionRaised = YES;
         return NO;
     }
     if (waitResult != 0) {
-        replyError = transport_error(22, @"timed out waiting for direct clone load reply");
+        replyError = transport_error(@"timed out waiting for direct clone load reply");
         success = NO;
     } else if (success && !hydrated) {
-        replyError = transport_error(23, @"cloned ANE model loaded but runtime hydration failed");
+        replyError = transport_error(@"cloned ANE model loaded but runtime hydration failed");
         success = NO;
     }
-    if (resultError) *resultError = replyError;
-    if (resultHandle) *resultHandle = programHandle;
-    if (resultNumInputs) *resultNumInputs = numInputs;
-    if (resultNumOutputs) *resultNumOutputs = numOutputs;
+    result.loaded = success;
+    result.loadError = replyError;
+    result.programHandle = programHandle;
+    result.numInputs = numInputs;
+    result.numOutputs = numOutputs;
     return success;
 }
 
 @interface KRWTransport () {
-    void* _framework;
     id _client;
     Class _modelClass;
     SEL _modelSelector;
     SEL _loadSelector;
     SEL _unloadSelector;
     SEL _handleSelector;
-    SEL _inputsSelector;
-    SEL _outputsSelector;
-    NSMutableArray* _heldObjects;
     dispatch_queue_t _cleanupQueue;
-    NSLock* _loadAdmissionLock;
     dispatch_group_t _unloadGroup;
     dispatch_semaphore_t _loadSlots;
-    NSUInteger _unloadFailureCount;
     NSString* _lastUnloadFailure;
     NSURL* _modelDirectory;
     NSString* _cloneArchitecture;
@@ -227,77 +204,66 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
     NSData* _legacyCloneMLIR;
     unsigned int _qos;
     NSUInteger _sequence;
-    BOOL _useCloneTransport;
-    BOOL _cloneDialectResolved;
-    BOOL _started;
 }
+@property(nonatomic, copy, readwrite) NSString* errorMessage;
 @end
 
 @implementation KRWTransport
 
-- (BOOL)startForTarget:(const KRWTarget*)target error:(NSError**)error {
+- (BOOL)fail:(NSString*)message {
+    self.errorMessage = message ?: @"ANE transport error";
+    return NO;
+}
+
+- (BOOL)startForTarget:(const KRWTarget*)target {
     @synchronized(self) {
-        if (_started) return YES;
-        if (!target) return transport_fail(error, transport_error(1, @"missing derived target"));
-        if (!_framework) {
-            _framework = dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW | RTLD_LOCAL);
-        }
+        if (_client) return YES;
+        if (!target) return [self fail:@"missing derived target"];
+        void* framework = dlopen("/System/Library/PrivateFrameworks/AppleNeuralEngine.framework/AppleNeuralEngine", RTLD_NOW | RTLD_LOCAL);
         Class clientClass = NSClassFromString(@"_ANEClient");
         Class qosClass = NSClassFromString(@"_ANEQoSMapper");
         _modelClass = NSClassFromString(@"_ANEModel");
-        if (!_framework || !clientClass || !qosClass || !_modelClass) return transport_fail(error, transport_error(1, @"private ANE framework/classes unavailable"));
+        if (!framework || !clientClass || !qosClass || !_modelClass) return [self fail:@"private ANE framework/classes unavailable"];
         SEL qosSelector = NSSelectorFromString(@"aneDefaultTaskQoS");
         SEL sharedSelector = NSSelectorFromString(@"sharedConnection");
         _modelSelector = NSSelectorFromString(@"modelAtURL:key:");
         _loadSelector = NSSelectorFromString(@"loadModel:options:qos:error:");
         _unloadSelector = NSSelectorFromString(@"unloadModel:options:qos:error:");
         _handleSelector = NSSelectorFromString(@"programHandle");
-        _inputsSelector = NSSelectorFromString(@"numInputs");
-        _outputsSelector = NSSelectorFromString(@"numOutputs");
         if (![(id)qosClass respondsToSelector:qosSelector] || ![(id)clientClass respondsToSelector:sharedSelector] || ![(id)_modelClass respondsToSelector:_modelSelector])
-            return transport_fail(error, transport_error(2, @"private ANE selectors unavailable"));
+            return [self fail:@"private ANE selectors unavailable"];
         _qos = ((unsigned int (*)(id, SEL))objc_msgSend)((id)qosClass, qosSelector);
         _client = ((id (*)(id, SEL))objc_msgSend)((id)clientClass, sharedSelector);
         if (!_client || _qos != 0x15U || ![_client respondsToSelector:_loadSelector] || ![_client respondsToSelector:_unloadSelector])
-            return transport_fail(error, transport_error(3, [NSString stringWithFormat:@"ANE client/qos mismatch (%u)", _qos]));
-        _useCloneTransport = target->cloneArchitecture != NULL;
-        _cloneArchitecture = _useCloneTransport ? @(target->cloneArchitecture) : nil;
-        _cloneMLIR = _useCloneTransport ? clone_mlir_for_architecture(_cloneArchitecture, NO) : nil;
-        _legacyCloneMLIR = _useCloneTransport ? clone_mlir_for_architecture(_cloneArchitecture, YES) : nil;
-        _cloneDialectResolved = NO;
-        if (_useCloneTransport) {
+            return [self fail:[NSString stringWithFormat:@"ANE client/qos mismatch (%u)", _qos]];
+        _cloneArchitecture = target->cloneArchitecture ? @(target->cloneArchitecture) : nil;
+        _cloneMLIR = _cloneArchitecture ? clone_mlir_for_architecture(_cloneArchitecture, NO) : nil;
+        _legacyCloneMLIR = _cloneArchitecture ? clone_mlir_for_architecture(_cloneArchitecture, YES) : nil;
+        if (_cloneArchitecture) {
             SEL modelWithConstants = NSSelectorFromString(@"modelAtURL:key:mpsConstants:");
             SEL compileSelector = NSSelectorFromString(@"compileModel:options:qos:error:");
             SEL connectionSelector = NSSelectorFromString(@"connectionForLoadingModel:options:");
             if (![(id)_modelClass respondsToSelector:modelWithConstants] || ![_client respondsToSelector:compileSelector] || ![_client respondsToSelector:connectionSelector] || !_cloneMLIR ||
                 !_legacyCloneMLIR)
-                return transport_fail(error, transport_error(20, @"ANE compiler-clone transport unavailable"));
+                return [self fail:@"ANE compiler-clone transport unavailable"];
         }
         NSURL* support = [[[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
         _modelDirectory = [support URLByAppendingPathComponent:@"krw-models" isDirectory:YES];
         NSError* directoryError = nil;
         if (![[NSFileManager defaultManager] createDirectoryAtURL:_modelDirectory withIntermediateDirectories:YES attributes:nil error:&directoryError]) {
-            if (error) *error = directoryError;
-            return NO;
+            return [self fail:directoryError.localizedDescription];
         }
-        _heldObjects = [NSMutableArray array];
-        [_heldObjects addObject:_client];
         _cleanupQueue = dispatch_queue_create("com.0xjohnny.krw.ane-cleanup", DISPATCH_QUEUE_SERIAL);
-        _loadAdmissionLock = [NSLock new];
-        _loadAdmissionLock.name = @"com.0xjohnny.krw.ane-load-admission";
         _unloadGroup = dispatch_group_create();
         _loadSlots = dispatch_semaphore_create(kPendingUnloadHighWater);
-        _unloadFailureCount = 0;
-        _lastUnloadFailure = nil;
-        _started = YES;
         return YES;
     }
 }
 
-- (void)performUnloadTicket:(KRWModelUnloadTicket*)ticket {
-    @synchronized(ticket) {
-        if (ticket.claimed) return;
-        ticket.claimed = YES;
+- (void)performUnload:(KRWModelLoadResult*)result {
+    @synchronized(result) {
+        if (result.claimed) return;
+        result.claimed = YES;
     }
     @autoreleasepool {
         NSError* unloadError = nil;
@@ -305,14 +271,14 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
         NSString* failure = nil;
         @try {
             @synchronized(self) {
-                ((BOOL (*)(id, SEL, id, id, unsigned int, NSError**))objc_msgSend)(_client, _unloadSelector, ticket.model, ticket.options, _qos, &unloadError);
-                handleAfter = ((uint64_t (*)(id, SEL))objc_msgSend)(ticket.model, _handleSelector);
+                ((BOOL (*)(id, SEL, id, id, unsigned int, NSError**))objc_msgSend)(_client, _unloadSelector, result.model, result.options, _qos, &unloadError);
+                handleAfter = ((uint64_t (*)(id, SEL))objc_msgSend)(result.model, _handleSelector);
                 if (handleAfter == 0) {
-                    remove_held_object(_heldObjects, ticket.url);
-                    remove_held_object(_heldObjects, ticket.model);
-                    remove_held_object(_heldObjects, ticket.options);
-                    remove_held_object(_heldObjects, ticket.data);
-                    [[NSFileManager defaultManager] removeItemAtURL:ticket.url error:nil];
+                    [[NSFileManager defaultManager] removeItemAtURL:result.url error:nil];
+                    result.model = nil;
+                    result.options = nil;
+                    result.data = nil;
+                    result.url = nil;
                 } else {
                     failure = [NSString stringWithFormat:@"ANE unload left handle %llu (%@)", handleAfter, unloadError.localizedDescription ?: @"unknown"];
                 }
@@ -322,7 +288,6 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
         } @finally {
             @synchronized(self) {
                 if (failure.length) {
-                    ++_unloadFailureCount;
                     _lastUnloadFailure = [failure copy];
                 }
             }
@@ -332,71 +297,56 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
     }
 }
 
-- (KRWModelUnloadTicket*)scheduleUnloadModel:(id)model options:(NSDictionary*)options data:(NSData*)data url:(NSURL*)url {
-    KRWModelUnloadTicket* ticket = [KRWModelUnloadTicket new];
-    ticket.model = model;
-    ticket.options = options;
-    ticket.data = data;
-    ticket.url = url;
+- (void)scheduleUnload:(KRWModelLoadResult*)result model:(id)model options:(NSDictionary*)options data:(NSData*)data url:(NSURL*)url {
+    result.model = model;
+    result.options = options;
+    result.data = data;
+    result.url = url;
     // Unobserved callers keep the conservative, device-bounded fallback.
     // A caller that has synchronously observed its exact mapped store may ask
     // for immediate teardown through acknowledgeObservedLoadResult:.
     dispatch_group_enter(_unloadGroup);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kUnloadDelayNS), _cleanupQueue, ^{
-      [self performUnloadTicket:ticket];
+      [self performUnload:result];
     });
-    return ticket;
 }
 
 - (void)acknowledgeObservedLoadResult:(KRWModelLoadResult*)result {
-    if (!result || !result.programHandle) return;
-    KRWModelUnloadTicket* ticket = result.unloadTicket;
-    if (!ticket) return;
+    if (!result.programHandle || !result.model) return;
     dispatch_async(_cleanupQueue, ^{
-      [self performUnloadTicket:ticket];
+      [self performUnload:result];
     });
 }
 
-- (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
-    if (!(timeout > 0)) return transport_fail(error, transport_error(7, @"ANE unload drain timeout must be positive"));
-    if (!_started) return YES;
-    if (dispatch_group_wait(_unloadGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) return transport_fail(error, transport_error(8, @"ANE unload drain timed out"));
-    NSUInteger failures = 0;
+- (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout {
+    if (!(timeout > 0)) return [self fail:@"ANE unload drain timeout must be positive"];
+    if (!_client) return YES;
+    if (dispatch_group_wait(_unloadGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) return [self fail:@"ANE unload drain timed out"];
     NSString* lastFailure = nil;
     @synchronized(self) {
-        failures = _unloadFailureCount;
         lastFailure = [_lastUnloadFailure copy];
     }
-    if (failures != 0) {
-        NSString* message = [NSString stringWithFormat:@"ANE unload drain found %lu failed unloads%@%@", (unsigned long)failures, lastFailure.length ? @": " : @"", lastFailure ?: @""];
-        if (error) *error = transport_error(9, message);
-        return NO;
-    }
+    if (lastFailure.length) return [self fail:[NSString stringWithFormat:@"ANE unload failed: %@", lastFailure]];
     return YES;
 }
 
-- (BOOL)waitForLoadCapacityWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
-    if (!_started || !_loadSlots || !(timeout > 0)) return transport_fail(error, transport_error(10, @"ANE load admission is unavailable"));
-    if (dispatch_semaphore_wait(_loadSlots, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) return transport_fail(error, transport_error(11, @"ANE load admission timed out"));
-    NSUInteger failures = 0;
+- (BOOL)waitForLoadCapacityWithTimeout:(NSTimeInterval)timeout {
+    if (!_client || !_loadSlots || !(timeout > 0)) return [self fail:@"ANE load admission is unavailable"];
+    if (dispatch_semaphore_wait(_loadSlots, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)))) return [self fail:@"ANE load admission timed out"];
     NSString* lastFailure = nil;
     @synchronized(self) {
-        failures = _unloadFailureCount;
         lastFailure = [_lastUnloadFailure copy];
     }
-    if (failures != 0) {
+    if (lastFailure.length) {
         dispatch_semaphore_signal(_loadSlots);
-        if (error)
-            *error = transport_error(12, [NSString stringWithFormat:@"ANE load admission found %lu failed unloads%@%@", (unsigned long)failures, lastFailure.length ? @": " : @"", lastFailure ?: @""]);
-        return NO;
+        return [self fail:[NSString stringWithFormat:@"ANE load admission found failed unload: %@", lastFailure]];
     }
     return YES;
 }
 
-- (KRWModelLoadResult*)loadClonedModelData:(NSData*)data operation:(KRWModelOperation)operation error:(NSError**)error {
-    NSString* operationName = model_operation_name(operation);
+- (KRWModelLoadResult*)loadClonedModelData:(NSData*)data operation:(NSString*)operationName {
     if (!operationName) {
-        if (error) *error = transport_error(4, @"invalid model operation");
+        [self fail:@"invalid model operation"];
         return nil;
     }
     NSString* uuid = NSUUID.UUID.UUIDString;
@@ -408,7 +358,7 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
     NSFileManager* fileManager = NSFileManager.defaultManager;
     NSError* setupError = nil;
     if (![fileManager createDirectoryAtURL:packageURL withIntermediateDirectories:NO attributes:nil error:&setupError]) {
-        if (error) *error = setupError;
+        [self fail:setupError.localizedDescription];
         return nil;
     }
     NSString* architecture = _cloneArchitecture;
@@ -430,7 +380,7 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
                         [mlirData writeToURL:mlirURL options:NSDataWritingAtomic error:&setupError] && [data writeToURL:carrierURL options:NSDataWritingAtomic error:&setupError];
     if (!packageReady) {
         [fileManager removeItemAtURL:packageURL error:nil];
-        if (error) *error = setupError ?: transport_error(24, @"failed to construct compiler-clone package");
+        [self fail:setupError.localizedDescription ?: @"failed to construct compiler-clone package"];
         return nil;
     }
     SEL modelSelector = NSSelectorFromString(@"modelAtURL:key:mpsConstants:");
@@ -442,7 +392,7 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
         @"kANEFRetainModelsWithoutSourceURLKey" : @YES,
     };
     SEL compileSelector = NSSelectorFromString(@"compileModel:options:qos:error:");
-    NSArray<NSData*>* dialects = _cloneDialectResolved ? @[ _cloneMLIR ] : @[ _cloneMLIR, _legacyCloneMLIR ];
+    NSArray<NSData*>* dialects = _legacyCloneMLIR ? @[ _cloneMLIR, _legacyCloneMLIR ] : @[ _cloneMLIR ];
     NSError* compileError = nil;
     id compileModel = nil;
     NSString* compiledInput = nil;
@@ -455,7 +405,7 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
         NSString* constantsKey = [NSString stringWithFormat:@"krw-%@-clone-constants", architecture];
         compileModel = ((id (*)(id, SEL, id, id, id))objc_msgSend)((id)_modelClass, modelSelector, packageURL, compileKey, constantsKey);
         if (!compileModel) {
-            compileError = transport_error(25, @"failed to create compiler-clone model");
+            compileError = transport_error(@"failed to create compiler-clone model");
             continue;
         }
         compileError = nil;
@@ -465,14 +415,14 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
         compiledInput = [compiledInputObject isKindOfClass:NSURL.class] ? [(NSURL*)compiledInputObject path] : ([compiledInputObject isKindOfClass:NSString.class] ? compiledInputObject : nil);
         if (compiled && compiledInput.length != 0) {
             _cloneMLIR = candidate;
-            _cloneDialectResolved = YES;
+            _legacyCloneMLIR = nil;
             break;
         }
         compiledInput = nil;
     }
     if (compiledInput.length == 0) {
         [fileManager removeItemAtURL:packageURL error:nil];
-        if (error) *error = compileError ?: transport_error(26, @"ANE compiler did not return a clone path");
+        [self fail:compileError.localizedDescription ?: @"ANE compiler did not return a clone path"];
         return nil;
     }
     // The returned path names the cloned compiler input. Load the carrier next
@@ -485,7 +435,7 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
     id model = ((id (*)(id, SEL, id, id, id))objc_msgSend)((id)_modelClass, modelSelector, clonedCarrierURL, loadKey, constantsKey);
     if (!model || ![model respondsToSelector:_handleSelector]) {
         [fileManager removeItemAtURL:packageURL error:nil];
-        if (error) *error = transport_error(27, @"failed to construct cloned ANE carrier model");
+        [self fail:@"failed to construct cloned ANE carrier model"];
         return nil;
     }
     NSDictionary* options = @{
@@ -496,79 +446,46 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
     id loadConnection = ((id (*)(id, SEL, id, id))objc_msgSend)(_client, connectionSelector, model, options);
     if (!loadConnection) {
         [fileManager removeItemAtURL:packageURL error:nil];
-        if (error) *error = transport_error(28, @"failed to select aned connection for cloned carrier");
+        [self fail:@"failed to select aned connection for cloned carrier"];
         return nil;
     }
-    [_heldObjects addObjectsFromArray:@[ packageURL, model, options, data ]];
-    NSError* loadError = nil;
-    NSException* caught = nil;
-    uint64_t programHandle = 0;
-    uint32_t numInputs = 0;
-    uint32_t numOutputs = 0;
-    BOOL loaded = NO;
+    KRWModelLoadResult* result = [KRWModelLoadResult new];
     // The clone route used to load exactly once. The larger H12 read
     // carrier can be refused with an ANE createProgramInstance resource
     // error while zero-carrier programs are still inside their post-load
     // unload window, so retry the same clone after a short delay.
     for (NSUInteger attempt = 1; attempt <= kLoadRetryLimit; ++attempt) {
-        loadError = nil;
-        caught = nil;
-        programHandle = 0;
-        numInputs = 0;
-        numOutputs = 0;
-        loaded = direct_load_cloned_model(loadConnection, model, options, _qos, &loadError, &caught, &programHandle, &numInputs, &numOutputs);
-        if (loaded || caught || !is_transient_resource_error(loadError) || attempt == kLoadRetryLimit) {
+        if (direct_load_cloned_model(loadConnection, model, options, _qos, result) || result.exceptionRaised || !is_transient_resource_error(result.loadError) || attempt == kLoadRetryLimit) {
             break;
         }
         usleep(kLoadRetryDelayUS);
     }
-    KRWModelLoadResult* result = [KRWModelLoadResult new];
-    result.loaded = loaded;
-    result.exceptionRaised = caught != nil;
-    result.loadError = loadError;
-    result.programHandle = programHandle;
-    result.numInputs = numInputs;
-    result.numOutputs = numOutputs;
-    NSArray* loadObjects = @[ packageURL, model, options, data ];
-    if (programHandle != 0) {
-        result.unloadTicket = [self scheduleUnloadModel:model options:options data:data url:packageURL];
+    if (result.programHandle != 0) {
+        [self scheduleUnload:result model:model options:options data:data url:packageURL];
     } else {
-        for (id object in loadObjects) {
-            remove_held_object(_heldObjects, object);
-        }
         [fileManager removeItemAtURL:packageURL error:nil];
     }
     return result;
 }
 
-- (KRWModelLoadResult*)loadModelData:(NSData*)data operation:(KRWModelOperation)operation error:(NSError**)error {
-    NSString* operationName = model_operation_name(operation);
+- (KRWModelLoadResult*)loadModelData:(NSData*)data operation:(NSString*)operationName {
     if (!data.length || !operationName) {
-        if (error) *error = transport_error(4, @"empty model or invalid operation");
+        [self fail:@"empty model or invalid operation"];
         return nil;
     }
-    NSLock* admissionLock = nil;
     @synchronized(self) {
-        if (!_started) {
-            if (error) {
-                *error = transport_error(3, @"ANE transport used before target initialization");
-            }
+        if (!_client) {
+            [self fail:@"ANE transport used before target initialization"];
             return nil;
         }
-        admissionLock = _loadAdmissionLock;
     }
-    if (!admissionLock) {
-        if (error) *error = transport_error(10, @"ANE load admission lock is unavailable");
-        return nil;
-    }
-    [admissionLock lock];
-    __block BOOL slotHeld = NO;
+    BOOL slotHeld = NO;
     @try {
-        if (![self waitForLoadCapacityWithTimeout:kLoadAdmissionTimeout error:error]) return nil;
+        if (![self waitForLoadCapacityWithTimeout:kLoadAdmissionTimeout]) return nil;
         slotHeld = YES;
         @synchronized(self) {
-            if (_useCloneTransport) {
-                KRWModelLoadResult* result = [self loadClonedModelData:data operation:operation error:error];
+            if (_cloneArchitecture) {
+                KRWModelLoadResult* result = [self loadClonedModelData:data operation:operationName];
                 if (result.programHandle) slotHeld = NO;
                 return result;
             }
@@ -577,18 +494,18 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
             NSURL* url = [_modelDirectory URLByAppendingPathComponent:filename];
             NSError* writeError = nil;
             if (![data writeToURL:url options:0 error:&writeError]) {
-                if (error) *error = writeError;
+                [self fail:writeError.localizedDescription];
                 return nil;
             }
             NSString* key = [NSString stringWithFormat:@"krw-%@", uuid];
             id model = ((id (*)(id, SEL, id, id))objc_msgSend)((id)_modelClass, _modelSelector, url, key);
             if (!model || ![model respondsToSelector:_handleSelector]) {
-                if (error) *error = transport_error(5, @"_ANEModel creation failed");
+                [self fail:@"_ANEModel creation failed"];
                 return nil;
             }
             uint64_t preHandle = ((uint64_t (*)(id, SEL))objc_msgSend)(model, _handleSelector);
             if (preHandle != 0) {
-                if (error) *error = transport_error(6, @"new model has a nonzero handle");
+                [self fail:@"new model has a nonzero handle"];
                 return nil;
             }
             NSDictionary* options = @{
@@ -599,7 +516,6 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
             // unload. A completed malformed model is unloaded only after its
             // mapped-store visibility window; rejected models are released
             // immediately below.
-            [_heldObjects addObjectsFromArray:@[ url, model, options, data ]];
             NSError* loadError = nil;
             BOOL loaded = NO;
             NSException* caught = nil;
@@ -622,28 +538,19 @@ static BOOL direct_load_cloned_model(id connection, id model, NSDictionary* opti
             result.loadError = loadError;
             if (!caught) {
                 result.programHandle = ((uint64_t (*)(id, SEL))objc_msgSend)(model, _handleSelector);
-                if ([model respondsToSelector:_inputsSelector]) {
-                    result.numInputs = ((uint32_t (*)(id, SEL))objc_msgSend)(model, _inputsSelector);
-                }
-                if ([model respondsToSelector:_outputsSelector]) {
-                    result.numOutputs = ((uint32_t (*)(id, SEL))objc_msgSend)(model, _outputsSelector);
-                }
+                result.numInputs = [safe_value(model, @"numInputs") unsignedIntValue];
+                result.numOutputs = [safe_value(model, @"numOutputs") unsignedIntValue];
             }
-            NSArray* loadObjects = @[ url, model, options, data ];
             if (result.programHandle != 0) {
-                result.unloadTicket = [self scheduleUnloadModel:model options:options data:data url:url];
+                [self scheduleUnload:result model:model options:options data:data url:url];
                 slotHeld = NO;
             } else {
-                for (id object in loadObjects) {
-                    remove_held_object(_heldObjects, object);
-                }
                 [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
             }
             return result;
         }
     } @finally {
         if (slotHeld) dispatch_semaphore_signal(_loadSlots);
-        [admissionLock unlock];
     }
 }
 

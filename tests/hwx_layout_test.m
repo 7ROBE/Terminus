@@ -1,6 +1,6 @@
 #import <Foundation/Foundation.h>
 
-#import "../sources/krw/hwx_layout.h"
+#import "../sources/krw/target.h"
 
 #define CHECK(value)                                                     \
     do {                                                                 \
@@ -12,21 +12,15 @@
 
 int main(void) {
     @autoreleasepool {
-        NSString* error = nil;
-        const char* zeroNames[] = {
-            "zero_template", "zero_h12_template", "zero_h18_template", "zero_s6_template", "zero_s9_template",
+        const KRWZeroMapLayout* layouts[] = {
+            &krw_zero_generic_layout, &krw_zero_h12_layout, &krw_zero_redirect_layout, &krw_zero_s6_layout, &krw_zero_s9_layout,
         };
-        KRWHWXZeroMapLayout zero = {0};
         for (NSUInteger i = 0; i < 5; ++i) {
             NSUInteger pairs = i == 2 ? 2 : 1;
-            CHECK(krw_hwx_select_zero_layout(zeroNames[i], pairs, &zero, &error));
-            CHECK(zero.pairCount == pairs);
+            CHECK(layouts[i]->pairCount == pairs);
         }
-        KRWHWXMaximumWriteLayout maximum = {0};
-        KRWHWXExactWriteLayout exact = {0};
-        krw_hwx_get_write_layouts(&maximum, &exact);
-        CHECK(maximum.loadControlFileOffset == 0x5158);
-        CHECK(exact.mapFileOffsets[5] == 0x7070);
+        CHECK(krw_maximum_write_layout.loadControlFileOffset == 0x5158);
+        CHECK(krw_exact_write_layout.mapFileOffsets[5] == 0x7070);
     }
     puts("HWX OFFSETS PASS");
     return 0;

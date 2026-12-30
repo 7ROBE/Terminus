@@ -8,8 +8,6 @@
 #import <string.h>
 #import <sys/sysctl.h>
 
-static NSString* const kErrorDomain = @"com.0xjohnny.krw";
-
 static const unsigned kKaslrDisclosureTimeoutSeconds = 60;
 static const NSTimeInterval kActivationQuiesceTimeout = 180.0;
 
@@ -35,7 +33,6 @@ static NSString* sysctl_string(const char* name) {
 }
 
 static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, uint64_t base) {
-    if (!layout) return NO;
     uint64_t expectedBase = 0;
     return !__builtin_add_overflow(layout->staticKernelBase, slide, &expectedBase) && slide && slide < 0x100000000ULL && !(slide & 0x3fff) && base == expectedBase;
 }
@@ -45,6 +42,7 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
 @property(nonatomic, readwrite) uint64_t runtimeKernelBase;
 @property(nonatomic, readwrite) uint64_t scratchAddress;
 @property(nonatomic, readwrite, getter=isReady) BOOL ready;
+@property(nonatomic, copy, readwrite) NSString* errorMessage;
 @end
 
 @implementation KRWContext
@@ -75,10 +73,6 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
         return 0;
     }
     return base;
-}
-
-- (NSURL*)documentsURL {
-    return [[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask] firstObject];
 }
 
 - (NSURL*)kernelcacheCacheURLForMachine:(NSString*)machine build:(NSString*)build {
@@ -114,12 +108,12 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
     if (_logger) _logger(line ?: @"");
 }
 
-- (BOOL)fail:(NSString*)message code:(NSInteger)code error:(NSError**)error {
-    if (error) *error = [NSError errorWithDomain:kErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey : message ?: @"unknown failure"}];
+- (BOOL)fail:(NSString*)message {
+    self.errorMessage = message ?: @"unknown failure";
     return NO;
 }
 
-- (NSData*)templateNamed:(NSString*)name length:(NSUInteger)length sha:(NSString*)expectedSHA error:(NSError**)error {
+- (NSData*)templateNamed:(NSString*)name length:(NSUInteger)length sha:(NSString*)expectedSHA {
     // Standalone builds keep templates in the app bundle. An embedded library
     // can keep them beside its own binary. Check that bundle first, then use
     // the app bundle so neither layout needs a build-specific code path.
@@ -127,18 +121,18 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
     if (!url) url = [NSBundle.mainBundle URLForResource:name withExtension:@"hwx"];
     NSData* data = url ? [NSData dataWithContentsOfURL:url] : nil;
     if (!data || data.length != length || ![sha256(data) isEqualToString:expectedSHA]) {
-        [self fail:[NSString stringWithFormat:@"template %@ identity mismatch", name] code:10 error:error];
+        [self fail:[NSString stringWithFormat:@"template %@ identity mismatch", name]];
         return nil;
     }
     uint32_t sourceSubtype = krw_read_u32(data, 8);
     if (krw_read_u32(data, 0) != 0xbeefface || krw_read_u32(data, 4) != 0x80 || !_target.aneSubtype || !sourceSubtype) {
-        [self fail:[NSString stringWithFormat:@"template %@ header mismatch", name] code:10 error:error];
+        [self fail:[NSString stringWithFormat:@"template %@ header mismatch", name]];
         return nil;
     }
     if (sourceSubtype != _target.aneSubtype) {
         NSMutableData* retargeted = [data mutableCopy];
         if (!krw_write_u32(retargeted, 8, _target.aneSubtype)) {
-            [self fail:[NSString stringWithFormat:@"template %@ architecture retarget failed", name] code:10 error:error];
+            [self fail:[NSString stringWithFormat:@"template %@ architecture retarget failed", name]];
             return nil;
         }
         data = retargeted;
@@ -146,60 +140,47 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
     return data;
 }
 
-- (BOOL)loadTemplates:(NSError**)error {
+- (BOOL)loadTemplates {
     if (_target.aneSubtype == 0) {
-        return [self fail:@"runtime target is not resolved" code:10 error:error];
+        return [self fail:@"runtime target is not resolved"];
     }
-    if (_writeTemplate && _exactWriteTemplate && _zeroTemplate && _zeroMapLayoutReady && _maximumWriteLayoutReady && _exactWriteLayoutReady) return YES;
-    _writeTemplate = [self templateNamed:@(_target.maximumWrite.name) length:_target.maximumWrite.size sha:@(_target.maximumWrite.sha256) error:error];
+    _writeTemplate = [self templateNamed:@(_target.maximumWrite.name) length:_target.maximumWrite.size sha:@(_target.maximumWrite.sha256)];
     if (!_writeTemplate) return NO;
     // Reuse one 80 KiB write-model buffer. Repeated allocation can enter
     // libmalloc after the trigger has damaged heap metadata and abort the app.
     // The transport finishes writing the buffer before this method returns,
     // so the next operation can safely reuse it.
-    if (_writeModelScratch == nil) {
-        _writeModelScratch = [_writeTemplate mutableCopy];
-        if (_writeModelScratch == nil) {
-            return [self fail:@"write model scratch allocation failed" code:26 error:error];
-        }
-    }
-    _exactWriteTemplate = [self templateNamed:@(_target.exactWrite.name) length:_target.exactWrite.size sha:@(_target.exactWrite.sha256) error:error];
+    _writeModelScratch = [_writeTemplate mutableCopy];
+    if (!_writeModelScratch) return [self fail:@"write model scratch allocation failed"];
+    _exactWriteTemplate = [self templateNamed:@(_target.exactWrite.name) length:_target.exactWrite.size sha:@(_target.exactWrite.sha256)];
     if (!_exactWriteTemplate) return NO;
-    _zeroTemplate = [self templateNamed:@(_target.zeroWrite.name) length:_target.zeroWrite.size sha:@(_target.zeroWrite.sha256) error:error];
+    _zeroTemplate = [self templateNamed:@(_target.zeroWrite.name) length:_target.zeroWrite.size sha:@(_target.zeroWrite.sha256)];
     if (!_zeroTemplate) return NO;
-    NSString* layoutError = nil;
-    krw_hwx_get_write_layouts(&_maximumWriteLayout, &_exactWriteLayout);
-    _maximumWriteLayoutReady = YES;
-    _exactWriteLayoutReady = YES;
-    if (!krw_hwx_select_zero_layout(_target.zeroWrite.name, _target.zeroMapCount, &_zeroMapLayout, &layoutError)) {
-        return [self fail:[NSString stringWithFormat:@"HWX layout rejected: %@", layoutError ?: @"unknown layout failure"] code:10 error:error];
-    }
-    _zeroMapLayoutReady = YES;
     [self emit:@"KRW model templates verified"];
     return YES;
 }
 
-- (BOOL)initializeWithError:(NSError**)error {
+- (BOOL)initialize {
     if (self.ready) return YES;
     NSString* machine = sysctl_string("hw.machine") ?: @"";
     NSString* build = sysctl_string("kern.osversion") ?: @"";
     if (!machine.length || !build.length) {
-        return [self fail:@"could not identify the running machine and build" code:11 error:error];
+        return [self fail:@"could not identify the running machine and build"];
     }
     uint32_t aneSubtype = 0;
     NSString* subtypeError = nil;
     if (!krw_read_ane_subtype(&aneSubtype, &subtypeError)) {
-        return [self fail:subtypeError ?: @"could not read the ANE CPU subtype" code:11 error:error];
+        return [self fail:subtypeError ?: @"could not read the ANE CPU subtype"];
     }
     const unsigned timeoutSeconds = kKaslrDisclosureTimeoutSeconds;
     NSURL* cacheURL = [self kernelcacheCacheURLForMachine:machine build:build];
     BOOL preexistingCache = [NSFileManager.defaultManager fileExistsAtPath:cacheURL.path];
     KSLideStatus status = KSLideStatusError;
     KSLideResult result = {0};
-    NSString* writableDirectory = self.documentsURL.path;
+    NSString* writableDirectory = [[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject path];
     for (NSUInteger attempt = 0; attempt < 2; ++attempt) {
         if (![NSFileManager.defaultManager fileExistsAtPath:cacheURL.path] && ![self downloadKernelcacheToURL:cacheURL machine:machine build:build]) {
-            return [self fail:@"could not download the exact-build kernelcache" code:12 error:error];
+            return [self fail:@"could not download the exact-build kernelcache"];
         }
         [self emit:preexistingCache ? @"KASLR using cached exact-build kernelcache" : @"KASLR exact-build kernelcache ready"];
         [self emit:[NSString stringWithFormat:@"KASLR disclosure and target derivation starting "
@@ -212,45 +193,38 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
         preexistingCache = NO;
     }
     if (status != KSLideStatusPass) {
-        return [self fail:[NSString stringWithFormat:@"KASLR disclosure did not pass: %s", kslide_last_reason()] code:12 error:error];
+        return [self fail:[NSString stringWithFormat:@"KASLR disclosure did not pass: %s", kslide_last_reason()]];
     }
     uint64_t slide = result.slide;
     uint64_t base = result.runtimeKernelBase;
     NSString* targetError = nil;
     _layout = result.kernelLayout;
     if (!krw_target_configure(&_layout, aneSubtype, &_target, &targetError)) {
-        return [self fail:[NSString stringWithFormat:@"kernelcache target derivation failed: %@", targetError ?: @"unknown derived target failure"] code:13 error:error];
+        return [self fail:[NSString stringWithFormat:@"kernelcache target derivation failed: %@", targetError ?: @"unknown derived target failure"]];
     }
     if (result.staticKernelBase != _layout.staticKernelBase || !valid_slide_fields(&_layout, slide, base)) {
-        return [self fail:@"KASLR fields disagree with the derived target" code:13 error:error];
+        return [self fail:@"KASLR fields disagree with the derived target"];
     }
     self.slide = slide;
     self.runtimeKernelBase = base;
     [self emit:@"KASLR resolved; preparing kernel access"];
     [self emit:[NSString stringWithFormat:@"KRW target derived: ANE subtype %u (%@/%@)", aneSubtype, machine, build]];
-    if (![self loadTemplates:error]) return NO;
+    if (![self loadTemplates]) return NO;
     uint64_t scratch = 0;
     if (__builtin_add_overflow(_layout.scratchBase, slide, &scratch) || !krw_is_kernel_address(scratch) || _layout.scratchSize < 0x3000) {
-        return [self fail:@"scratch address overflow" code:14 error:error];
+        return [self fail:@"scratch address overflow"];
     }
-    NSError* transportError = nil;
-    if (![_transport startForTarget:&_target error:&transportError]) {
-        return [self fail:transportError.localizedDescription code:16 error:error];
+    if (![_transport startForTarget:&_target]) {
+        return [self fail:_transport.errorMessage];
     }
     [self emit:@"KRW ANE transport ready"];
     self.scratchAddress = scratch;
     self.ready = YES;
-    const BOOL isH12 = _target.aneSubtype == 3;
-    const BOOL usesComposedExact = _target.transientZeroWrite;
-    if (usesComposedExact && !isH12) {
-        // These plans use a validated zero carrier followed by the
-        // unsigned-max carrier. They do not need the direct exact-write graph.
-        _exactScratchReady = YES;
-    } else {
+    // H12 and plans without a transient zero need the direct exact-write graph.
+    if (!_target.transientZeroWrite || _target.aneSubtype == 3) {
         // The socket route needs this 82-field graph before its first read.
-        // Publish those ordered writes once before carrier activation.
         [self emit:@"KRW preparing persistent carrier state"];
-        if (![self prepareExactWriteScratchWithError:error]) {
+        if (![self prepareExactWriteScratch]) {
             self.ready = NO;
             return NO;
         }
@@ -260,26 +234,20 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
 
 #pragma mark - Primitive selection
 
-- (BOOL)activatePrimitiveWithError:(NSError**)error {
+- (BOOL)activatePrimitive {
     if (self.primitiveActive) return YES;
     if (!self.ready) {
-        return [self fail:@"primitive activation requires completed initialization" code:99 error:error];
+        return [self fail:@"primitive activation requires completed initialization"];
     }
-    NSError* carrierError = nil;
-    if (![self openStableSocketCarrierWithError:&carrierError]) {
-        if (error) *error = carrierError;
-        return NO;
-    }
-    if (![self quiesceTransportWithTimeout:kActivationQuiesceTimeout error:&carrierError]) {
-        NSError* closeError = nil;
-        [self closeStableSocketCarrierWithError:&closeError];
-        return [self fail:[NSString stringWithFormat:@"ANE stop failed: %@; socket cleanup: %@", carrierError.localizedDescription ?: @"unknown", closeError.localizedDescription ?: @"complete"]
-                     code:99
-                    error:error];
+    if (![self openStableSocketCarrier]) return NO;
+    if (![self quiesceTransportWithTimeout:kActivationQuiesceTimeout]) {
+        NSString* transportMessage = self.errorMessage;
+        BOOL closed = [self closeStableSocketCarrier];
+        return [self fail:[NSString stringWithFormat:@"ANE stop failed: %@; socket cleanup: %@", transportMessage, closed ? @"complete" : self.errorMessage]];
     }
     _socket.aneStopped = _socket.active;
     if (![self isStableSocketCarrierActive]) {
-        return [self fail:@"socket primitive did not become active" code:99 error:error];
+        return [self fail:@"socket primitive did not become active"];
     }
     [self emit:@"KRW carrier selected: socket"];
     return YES;
@@ -287,21 +255,22 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
 
 #pragma mark - Selected buffer dispatch
 
-- (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size error:(NSError**)error {
-    if (_bulk.active) return [self bulkReadAtAddress:address output:output size:size error:error];
-    return [self socketCarrierReadAtAddress:address output:output size:size error:error];
+- (BOOL)readAtAddress:(uint64_t)address output:(void*)output size:(size_t)size {
+    if (_bulk.active) return [self bulkReadAtAddress:address output:output size:size];
+    return [self socketCarrierReadAtAddress:address output:output size:size];
 }
 
-- (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size error:(NSError**)error {
-    return [self socketCarrierWriteAtAddress:address input:input size:size error:error];
+- (BOOL)writeAtAddress:(uint64_t)address input:(const void*)input size:(size_t)size {
+    return [self socketCarrierWriteAtAddress:address input:input size:size];
 }
 
-- (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout error:(NSError**)error {
-    return [_transport drainPendingUnloadsWithTimeout:timeout error:error];
+- (BOOL)quiesceTransportWithTimeout:(NSTimeInterval)timeout {
+    if ([_transport drainPendingUnloadsWithTimeout:timeout]) return YES;
+    return [self fail:_transport.errorMessage];
 }
 
-- (BOOL)teardownWithError:(NSError**)error {
-    if (_socket.active && ![self closeStableSocketCarrierWithError:error]) return NO;
+- (BOOL)teardown {
+    if (_socket.active && ![self closeStableSocketCarrier]) return NO;
     return YES;
 }
 

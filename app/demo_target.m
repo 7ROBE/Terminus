@@ -182,7 +182,7 @@ BOOL RCDemoResolveTarget(NSString** error) {
     RCDemoLayout layout = {0};
     KRWKernelLayout kernel = {0};
     KRWInfo info = krw_info();
-    if (!krw_is_ready() || !info.kernelBase || krw_resolved_layout(&kernel) != KRWStatusOK ||
+    if (!info.kernelBase || krw_resolved_layout(&kernel) != KRWStatusOK ||
         __builtin_add_overflow(kernel.socketPIDHashDescriptor, info.kernelSlide, &layout.pid_hash_descriptor) ||
         __builtin_add_overflow(kernel.remoteCallTROLockReturn, info.kernelSlide, &layout.tro_lock_return)) {
         return RCFail(error, @"KRW has no resolved process or RemoteCall code layout");

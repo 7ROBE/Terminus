@@ -42,7 +42,6 @@ FOUNDATION_EXPORT int krw_kreadbuf(uint64_t kaddr, void* output, size_t size);
 /// Stores one aligned 64-bit word and verifies it by readback.
 FOUNDATION_EXPORT int krw_kwrite64(uint64_t kaddr, uint64_t value);
 
-FOUNDATION_EXPORT BOOL krw_is_ready(void);
 FOUNDATION_EXPORT KRWInfo krw_info(void);
 FOUNDATION_EXPORT NSString* krw_last_error(void);
 

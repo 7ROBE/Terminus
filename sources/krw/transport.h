@@ -3,13 +3,6 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Identifies the mapped store performed by one ANE model.
-typedef NS_ENUM(NSUInteger, KRWModelOperation) {
-    KRWModelOperationZero,
-    KRWModelOperationMaximum,
-    KRWModelOperationExactWrite,
-};
-
 @interface KRWModelLoadResult : NSObject
 // The private load call returned success.
 @property(nonatomic) BOOL loaded;
@@ -25,11 +18,12 @@ typedef NS_ENUM(NSUInteger, KRWModelOperation) {
 @end
 
 @interface KRWTransport : NSObject
+@property(nonatomic, readonly) NSString* errorMessage;
 
-- (BOOL)startForTarget:(const KRWTarget*)target error:(NSError**)error;
-- (nullable KRWModelLoadResult*)loadModelData:(NSData*)data operation:(KRWModelOperation)operation error:(NSError**)error;
+- (BOOL)startForTarget:(const KRWTarget*)target;
+- (nullable KRWModelLoadResult*)loadModelData:(NSData*)data operation:(NSString*)operation;
 - (void)acknowledgeObservedLoadResult:(KRWModelLoadResult*)result;
-- (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout error:(NSError**)error;
+- (BOOL)drainPendingUnloadsWithTimeout:(NSTimeInterval)timeout;
 
 @end
 

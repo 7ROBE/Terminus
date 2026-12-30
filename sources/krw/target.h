@@ -3,6 +3,36 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+enum { KRWMaximumZeroMapPairs = 2, KRWExactWriteMapCount = 6 };
+
+// Every value is a byte offset from the start of one verified HWX file.
+typedef struct {
+    NSUInteger pairCount;
+    NSUInteger lowMapFileOffsets[KRWMaximumZeroMapPairs];
+    NSUInteger highMapFileOffsets[KRWMaximumZeroMapPairs];
+    NSUInteger redirectLowMapFileOffsets[KRWMaximumZeroMapPairs];
+    NSUInteger redirectHighMapFileOffsets[KRWMaximumZeroMapPairs];
+} KRWZeroMapLayout;
+
+typedef struct {
+    NSUInteger targetMapFileOffsets[2];
+    NSUInteger valueLowFileOffset;
+    NSUInteger loadControlFileOffset;
+} KRWMaximumWriteLayout;
+
+typedef struct {
+    NSUInteger mapFileOffsets[KRWExactWriteMapCount];
+    NSUInteger loadControlFileOffset;
+} KRWExactWriteLayout;
+
+FOUNDATION_EXPORT const KRWMaximumWriteLayout krw_maximum_write_layout;
+FOUNDATION_EXPORT const KRWExactWriteLayout krw_exact_write_layout;
+FOUNDATION_EXPORT const KRWZeroMapLayout krw_zero_generic_layout;
+FOUNDATION_EXPORT const KRWZeroMapLayout krw_zero_h12_layout;
+FOUNDATION_EXPORT const KRWZeroMapLayout krw_zero_redirect_layout;
+FOUNDATION_EXPORT const KRWZeroMapLayout krw_zero_s6_layout;
+FOUNDATION_EXPORT const KRWZeroMapLayout krw_zero_s9_layout;
+
 // One bundled model file. The byte count and SHA-256 digest identify the exact
 // compiler output before Terminus patches any fields.
 typedef struct {
@@ -21,7 +51,7 @@ typedef struct {
     uint32_t aneSubtype;
     uint32_t writeLowPlane;
     uint32_t writeHighPlane;
-    uint32_t zeroMapCount;
+    KRWZeroMapLayout zeroMapLayout;
     // Low output plane that overwrites the exact caller's saved procedure.
     uint32_t exactCallerProcedureLowPlane;
     // Non-null selects the compiler-clone transport for this ANE architecture.

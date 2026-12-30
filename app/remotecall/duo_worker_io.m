@@ -94,7 +94,7 @@ static BOOL RCIOStatus(int status, NSError** error, NSString* operation) {
 }
 
 BOOL RCDuoWorkerIOConnect(RCDuoWorkerIO* io, NSError** error) {
-    if (!io || io->state || !RCDemoCurrentLayout() || !krw_is_ready()) {
+    if (!io || io->state || !RCDemoCurrentLayout() || !krw_info().kernelBase) {
         if (error) *error = RCIOError(4, @"RemoteCall KRW layout is not ready");
         return NO;
     }

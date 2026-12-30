@@ -3,54 +3,50 @@
 #import <dlfcn.h>
 #import <objc/message.h>
 
-typedef NS_ENUM(NSUInteger, KRWTemplateID) {
-    KRWWriteMaximum,
-    KRWWriteExact,
-    KRWZeroGeneric,
-    KRWZeroH12,
-    KRWZeroRedirect,
-    KRWZeroS6,
-    KRWZeroS9,
-};
+const KRWMaximumWriteLayout krw_maximum_write_layout = {{0x659c, 0x66d0}, 0x6aa8, 0x5158};
+const KRWExactWriteLayout krw_exact_write_layout = {{0x659c, 0x66d0, 0x6cd4, 0x6e08, 0x6f3c, 0x7070}, 0x5158};
+const KRWZeroMapLayout krw_zero_generic_layout = {1, {0x5608}, {0x573c}};
+const KRWZeroMapLayout krw_zero_h12_layout = {1, {0x45f0}, {0x4724}};
+const KRWZeroMapLayout krw_zero_redirect_layout = {2, {0x4338, 0x545c}, {0x446c, 0x5590}, {0x4204, 0x5328}, {0x40d0, 0x51f4}};
+const KRWZeroMapLayout krw_zero_s6_layout = {1, {0x42c8}, {0x43fc}};
+const KRWZeroMapLayout krw_zero_s9_layout = {1, {0x42c8}, {0x43fc}};
 
 typedef struct {
     uint8_t subtype;
     uint8_t redirect;
-    uint8_t mapCount;
     BOOL transientZero;
     BOOL completedLoad;
-    KRWTemplateID zeroTemplate;
+    const KRWModelTemplate* zeroTemplate;
+    const KRWZeroMapLayout* zeroLayout;
     const char* cloneArchitecture;
 } KRWCarrierPlan;
 
-static const KRWModelTemplate kTemplates[] = {
-    [KRWWriteMaximum] = {.name = "write_max_template", .size = 81920, .sha256 = "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280"},
-    [KRWWriteExact] = {.name = "write_exact6_template", .size = 81920, .sha256 = "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636"},
-    [KRWZeroGeneric] = {.name = "zero_template", .size = 65536, .sha256 = "2b75edc7f48c90260ede274c2934d835d4e3f9b918fd11e82a9aca9c5af44d63"},
-    [KRWZeroH12] = {.name = "zero_h12_template", .size = 65536, .sha256 = "f2bd0dbb4838a10763c8ba381cbedc551528b7c7dc40f285e0e1fd6e2fad16dc"},
-    [KRWZeroRedirect] = {.name = "zero_h18_template", .size = 81920, .sha256 = "c12e9328a4a7a0c16a402ad9a9706ba77c3a480853ebaab8f4db116c8747b83d"},
-    [KRWZeroS6] = {.name = "zero_s6_template", .size = 65536, .sha256 = "033b23a9b4f4d9cca3fd2621b0ffca87e0aa706f16e91f66a9d2d991206ff931"},
-    [KRWZeroS9] = {.name = "zero_s9_template", .size = 65536, .sha256 = "9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe"},
-};
+static const KRWModelTemplate kMaximumWrite = {"write_max_template", 81920, "e42142a4703dc6f575eda8ce3b3044a77a4b35b51b22a731455c3585d188e280"};
+static const KRWModelTemplate kExactWrite = {"write_exact6_template", 81920, "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636"};
+static const KRWModelTemplate kZeroGeneric = {"zero_template", 65536, "2b75edc7f48c90260ede274c2934d835d4e3f9b918fd11e82a9aca9c5af44d63"};
+static const KRWModelTemplate kZeroH12 = {"zero_h12_template", 65536, "f2bd0dbb4838a10763c8ba381cbedc551528b7c7dc40f285e0e1fd6e2fad16dc"};
+static const KRWModelTemplate kZeroRedirect = {"zero_h18_template", 81920, "c12e9328a4a7a0c16a402ad9a9706ba77c3a480853ebaab8f4db116c8747b83d"};
+static const KRWModelTemplate kZeroS6 = {"zero_s6_template", 65536, "033b23a9b4f4d9cca3fd2621b0ffca87e0aa706f16e91f66a9d2d991206ff931"};
+static const KRWModelTemplate kZeroS9 = {"zero_s9_template", 65536, "9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe"};
 
 // The live ANE subtype and the exact kernel's map geometry select one sealed
 // carrier set. A missing pair is unsupported and stops before ANE starts.
 static const KRWCarrierPlan kPlans[] = {
-    {.subtype = 3, .redirect = 0, .mapCount = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroH12, .cloneArchitecture = "h12"},
-    {.subtype = 4, .redirect = 0, .mapCount = 2, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = NULL},
-    {.subtype = 4, .redirect = 1, .mapCount = 2, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = "h13"},
-    {.subtype = 5, .redirect = 0, .mapCount = 2, .transientZero = NO, .completedLoad = NO, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = NULL},
-    {.subtype = 5, .redirect = 1, .mapCount = 2, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = NULL},
-    {.subtype = 6, .redirect = 0, .mapCount = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroGeneric, .cloneArchitecture = NULL},
-    {.subtype = 6, .redirect = 1, .mapCount = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroS6, .cloneArchitecture = NULL},
-    {.subtype = 7, .redirect = 0, .mapCount = 1, .transientZero = NO, .completedLoad = NO, .zeroTemplate = KRWZeroGeneric, .cloneArchitecture = NULL},
-    {.subtype = 7, .redirect = 1, .mapCount = 2, .transientZero = YES, .completedLoad = YES, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = NULL},
-    {.subtype = 9, .redirect = 0, .mapCount = 1, .transientZero = NO, .completedLoad = NO, .zeroTemplate = KRWZeroS9, .cloneArchitecture = NULL},
-    {.subtype = 9, .redirect = 1, .mapCount = 2, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = NULL},
-    {.subtype = 10, .redirect = 0, .mapCount = 1, .transientZero = NO, .completedLoad = NO, .zeroTemplate = KRWZeroGeneric, .cloneArchitecture = NULL},
-    {.subtype = 10, .redirect = 1, .mapCount = 2, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = NULL},
-    {.subtype = 11, .redirect = 0, .mapCount = 1, .transientZero = NO, .completedLoad = NO, .zeroTemplate = KRWZeroGeneric, .cloneArchitecture = NULL},
-    {.subtype = 11, .redirect = 1, .mapCount = 2, .transientZero = YES, .completedLoad = NO, .zeroTemplate = KRWZeroRedirect, .cloneArchitecture = NULL},
+    {.subtype = 3, .redirect = 0, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroH12, .zeroLayout = &krw_zero_h12_layout, .cloneArchitecture = "h12"},
+    {.subtype = 4, .redirect = 0, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 4, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = "h13"},
+    {.subtype = 5, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 5, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 6, .redirect = 0, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 6, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroS6, .zeroLayout = &krw_zero_s6_layout, .cloneArchitecture = NULL},
+    {.subtype = 7, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 7, .redirect = 1, .transientZero = YES, .completedLoad = YES, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 9, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroS9, .zeroLayout = &krw_zero_s9_layout, .cloneArchitecture = NULL},
+    {.subtype = 9, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 10, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 10, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
+    {.subtype = 11, .redirect = 0, .transientZero = NO, .completedLoad = NO, .zeroTemplate = &kZeroGeneric, .zeroLayout = &krw_zero_generic_layout, .cloneArchitecture = NULL},
+    {.subtype = 11, .redirect = 1, .transientZero = YES, .completedLoad = NO, .zeroTemplate = &kZeroRedirect, .zeroLayout = &krw_zero_redirect_layout, .cloneArchitecture = NULL},
 };
 
 static BOOL target_fail(NSString* _Nullable* _Nullable errorMessage, NSString* message) {
@@ -58,20 +54,9 @@ static BOOL target_fail(NSString* _Nullable* _Nullable errorMessage, NSString* m
     return NO;
 }
 
-static void use_templates(KRWTarget* target, KRWTemplateID zeroID) {
-    target->maximumWrite = kTemplates[KRWWriteMaximum];
-    target->exactWrite = kTemplates[KRWWriteExact];
-    target->zeroWrite = kTemplates[zeroID];
-}
-
 static BOOL subtype_matches_interface(uint32_t subtype, uint32_t generation) {
-    if (generation == KRWANEGenerationH11) {
-        return subtype >= 3 && subtype <= 6;
-    }
-    if (generation == KRWANEGenerationH16) {
-        return subtype == 7 || subtype == 9 || subtype == 10 || subtype == 11;
-    }
-    return NO;
+    if (generation == KRWANEGenerationH11) return subtype >= 3 && subtype <= 6;
+    return generation == KRWANEGenerationH16 && (subtype == 7 || subtype == 9 || subtype == 10 || subtype == 11);
 }
 
 BOOL krw_read_ane_subtype(uint32_t* subtype, NSString* _Nullable* _Nullable errorMessage) {
@@ -91,23 +76,11 @@ BOOL krw_read_ane_subtype(uint32_t* subtype, NSString* _Nullable* _Nullable erro
         return YES;
     }
     NSString* architecture = [[value description] lowercaseString];
-    if ([architecture isEqualToString:@"h12"])
-        *subtype = 3;
-    else if ([architecture isEqualToString:@"h13"])
-        *subtype = 4;
-    else if ([architecture isEqualToString:@"h14"])
-        *subtype = 5;
-    else if ([architecture isEqualToString:@"h15"])
-        *subtype = 6;
-    else if ([architecture isEqualToString:@"h16"])
-        *subtype = 7;
-    else if ([architecture isEqualToString:@"h17"])
-        *subtype = 9;
-    else if ([architecture isEqualToString:@"h18"])
-        *subtype = 10;
-    else if ([architecture isEqualToString:@"h18g"] || [architecture isEqualToString:@"h19"])
-        *subtype = 11;
-    if (*subtype) return YES;
+    NSNumber* mapped = @{@"h12" : @3, @"h13" : @4, @"h14" : @5, @"h15" : @6, @"h16" : @7, @"h17" : @9, @"h18" : @10, @"h18g" : @11, @"h19" : @11}[architecture];
+    if (mapped) {
+        *subtype = mapped.unsignedIntValue;
+        return YES;
+    }
     return target_fail(errorMessage, [NSString stringWithFormat:@"the ANE device architecture is unsupported: %@", architecture ?: @"missing"]);
 }
 
@@ -141,7 +114,7 @@ BOOL krw_target_configure(const KRWKernelLayout* layout, uint32_t aneSubtype, KR
     KRWTarget configured = {
         .transientZeroWrite = plan->transientZero,
         .acceptsCompletedLoad = plan->completedLoad,
-        .zeroMapCount = plan->mapCount,
+        .zeroMapLayout = *plan->zeroLayout,
         .cloneArchitecture = plan->cloneArchitecture,
         .aneSubtype = aneSubtype,
         .writeLowPlane = layout->writeLowPlane,
@@ -149,8 +122,10 @@ BOOL krw_target_configure(const KRWKernelLayout* layout, uint32_t aneSubtype, KR
     };
     // Legacy subtype 5 keeps the two-map zero carrier but saves the exact
     // caller procedure at plane 165. Other two-map callers use plane 163.
-    configured.exactCallerProcedureLowPlane = configured.zeroMapCount == 2 && !(aneSubtype == 5 && legacyGeometry) ? 163 : 165;
-    use_templates(&configured, plan->zeroTemplate);
+    configured.exactCallerProcedureLowPlane = configured.zeroMapLayout.pairCount == 2 && !(aneSubtype == 5 && legacyGeometry) ? 163 : 165;
+    configured.maximumWrite = kMaximumWrite;
+    configured.exactWrite = kExactWrite;
+    configured.zeroWrite = *plan->zeroTemplate;
     *target = configured;
     return YES;
 }
