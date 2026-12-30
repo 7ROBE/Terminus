@@ -17,6 +17,7 @@ static const uint64_t KRWReversibleScratchOffset = 0x2810ULL;
 static const uint64_t KRWReversibleScratchSpan = 0x40ULL;
 static const uint64_t KRWExactBindSentinelVectorOffset = 0x2880ULL;
 static const uint32_t KRWExactBindVectorOffset = 0x160U;
+enum { KRWSocketQueueWordCount = 6 };
 
 // One temporary ANE read session. Socket setup uses it to inspect kernel-owned
 // objects without rebuilding and restoring the complete read carrier for each
@@ -44,7 +45,7 @@ typedef struct {
     int fds[2];
     void* _Nullable page;
     uint64_t kernelSocket;
-    uint64_t savedQueue[6];
+    uint64_t savedQueue[KRWSocketQueueWordCount];
     BOOL active;
     BOOL queueRestored;
     BOOL aneStopped;

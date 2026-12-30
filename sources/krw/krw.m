@@ -160,6 +160,45 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
     return YES;
 }
 
+- (BOOL)resolveKernelTargetForMachine:(NSString*)machine build:(NSString*)build aneSubtype:(uint32_t)aneSubtype {
+    NSURL* cacheURL = [self kernelcacheCacheURLForMachine:machine build:build];
+    BOOL usingCachedKernelcache = [NSFileManager.defaultManager fileExistsAtPath:cacheURL.path];
+    KSLideStatus status = KSLideStatusError;
+    KSLideResult result = {0};
+    NSString* workDirectory = [[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject path];
+
+    for (NSUInteger attempt = 0; attempt < 2; ++attempt) {
+        if (![NSFileManager.defaultManager fileExistsAtPath:cacheURL.path] && ![self downloadKernelcacheToURL:cacheURL machine:machine build:build]) {
+            return [self fail:@"could not download the exact-build kernelcache"];
+        }
+        [self emit:usingCachedKernelcache ? @"KASLR using cached exact-build kernelcache" : @"KASLR exact-build kernelcache ready"];
+        [self emit:[NSString stringWithFormat:@"KASLR disclosure and target derivation starting (timeout=%u seconds)", kKaslrDisclosureTimeoutSeconds]];
+        status = kslide_resolve(cacheURL.path.fileSystemRepresentation, workDirectory.fileSystemRepresentation, kKaslrDisclosureTimeoutSeconds, &result);
+        if (status != KSLideStatusKernelcacheUnavailable || !usingCachedKernelcache) break;
+        [self emit:@"KASLR cached kernelcache rejected; downloading a fresh copy"];
+        [NSFileManager.defaultManager removeItemAtURL:cacheURL error:nil];
+        usingCachedKernelcache = NO;
+    }
+    if (status != KSLideStatusPass) {
+        return [self fail:[NSString stringWithFormat:@"KASLR disclosure did not pass: %s", kslide_last_reason()]];
+    }
+
+    _layout = result.kernelLayout;
+    NSString* targetError = nil;
+    if (!krw_target_configure(&_layout, aneSubtype, &_target, &targetError)) {
+        return [self fail:[NSString stringWithFormat:@"kernelcache target derivation failed: %@", targetError ?: @"unknown derived target failure"]];
+    }
+    if (result.staticKernelBase != _layout.staticKernelBase || !valid_slide_fields(&_layout, result.slide, result.runtimeKernelBase)) {
+        return [self fail:@"KASLR fields disagree with the derived target"];
+    }
+
+    self.slide = result.slide;
+    self.runtimeKernelBase = result.runtimeKernelBase;
+    [self emit:@"KASLR resolved; preparing kernel access"];
+    [self emit:[NSString stringWithFormat:@"KRW target derived: ANE subtype %u (%@/%@)", aneSubtype, machine, build]];
+    return YES;
+}
+
 - (BOOL)initialize {
     if (self.ready) return YES;
     NSString* machine = sysctl_string("hw.machine") ?: @"";
@@ -172,46 +211,11 @@ static BOOL valid_slide_fields(const KRWKernelLayout* layout, uint64_t slide, ui
     if (!krw_read_ane_subtype(&aneSubtype, &subtypeError)) {
         return [self fail:subtypeError ?: @"could not read the ANE CPU subtype"];
     }
-    const unsigned timeoutSeconds = kKaslrDisclosureTimeoutSeconds;
-    NSURL* cacheURL = [self kernelcacheCacheURLForMachine:machine build:build];
-    BOOL preexistingCache = [NSFileManager.defaultManager fileExistsAtPath:cacheURL.path];
-    KSLideStatus status = KSLideStatusError;
-    KSLideResult result = {0};
-    NSString* writableDirectory = [[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject path];
-    for (NSUInteger attempt = 0; attempt < 2; ++attempt) {
-        if (![NSFileManager.defaultManager fileExistsAtPath:cacheURL.path] && ![self downloadKernelcacheToURL:cacheURL machine:machine build:build]) {
-            return [self fail:@"could not download the exact-build kernelcache"];
-        }
-        [self emit:preexistingCache ? @"KASLR using cached exact-build kernelcache" : @"KASLR exact-build kernelcache ready"];
-        [self emit:[NSString stringWithFormat:@"KASLR disclosure and target derivation starting "
-                                               "(timeout=%u seconds)",
-                                              timeoutSeconds]];
-        status = kslide_resolve(cacheURL.path.fileSystemRepresentation, writableDirectory.fileSystemRepresentation, timeoutSeconds, &result);
-        if (status != KSLideStatusKernelcacheUnavailable || !preexistingCache || attempt != 0) break;
-        [self emit:@"KASLR cached kernelcache rejected; downloading a fresh copy"];
-        [NSFileManager.defaultManager removeItemAtURL:cacheURL error:nil];
-        preexistingCache = NO;
-    }
-    if (status != KSLideStatusPass) {
-        return [self fail:[NSString stringWithFormat:@"KASLR disclosure did not pass: %s", kslide_last_reason()]];
-    }
-    uint64_t slide = result.slide;
-    uint64_t base = result.runtimeKernelBase;
-    NSString* targetError = nil;
-    _layout = result.kernelLayout;
-    if (!krw_target_configure(&_layout, aneSubtype, &_target, &targetError)) {
-        return [self fail:[NSString stringWithFormat:@"kernelcache target derivation failed: %@", targetError ?: @"unknown derived target failure"]];
-    }
-    if (result.staticKernelBase != _layout.staticKernelBase || !valid_slide_fields(&_layout, slide, base)) {
-        return [self fail:@"KASLR fields disagree with the derived target"];
-    }
-    self.slide = slide;
-    self.runtimeKernelBase = base;
-    [self emit:@"KASLR resolved; preparing kernel access"];
-    [self emit:[NSString stringWithFormat:@"KRW target derived: ANE subtype %u (%@/%@)", aneSubtype, machine, build]];
+    if (![self resolveKernelTargetForMachine:machine build:build aneSubtype:aneSubtype]) return NO;
     if (![self loadTemplates]) return NO;
+
     uint64_t scratch = 0;
-    if (__builtin_add_overflow(_layout.scratchBase, slide, &scratch) || !krw_is_kernel_address(scratch) || _layout.scratchSize < 0x3000) {
+    if (__builtin_add_overflow(_layout.scratchBase, self.slide, &scratch) || !krw_is_kernel_address(scratch) || _layout.scratchSize < 0x3000) {
         return [self fail:@"scratch address overflow"];
     }
     if (![_transport startForTarget:&_target]) {
